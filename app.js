@@ -111,15 +111,54 @@ if (window.speechSynthesis) { pickVoice(); speechSynthesis.onvoiceschanged = pic
 window.claude?.use?.('tts').then(t => { ttsNS = t; }).catch(() => {});
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // o.v: 0/1 – קול הדובר; מחזיר הבטחה שמסתיימת כשהמשפט נגמר
+// מצב ההשמעה האחרונה, לבדיקת שמע
+const SND = { started: 0, err: '', unlocked: false };
+// באייפון הדיבור נפתח רק אחרי נגיעה ראשונה: משמיעים משפט ריק בנגיעה הראשונה
+function unlockSpeech() {
+  if (SND.unlocked || !window.speechSynthesis) return; SND.unlocked = true;
+  try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'es-ES'; speechSynthesis.speak(u); } catch {}
+}
+['touchend', 'pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, unlockSpeech, { capture: true, passive: true }));
 function say(text, o = {}) {
   const t = String(text).replace(/\([^)]*\)/g, '').replace(/\.\.\.|…/g, '').replace(/\s*\/\s*/g, ', ');
+  unlockSpeech();
   return new Promise(res => {
-    const speakWith = voice => { try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = 'es-ES'; u.rate = VS.rate; let fin = 0; const done = () => { if (!fin) { fin = 1; res(); } }; u.onend = done; u.onerror = done; setTimeout(done, 1500 + t.length * 120); speechSynthesis.speak(u); return true; } catch { return false; } };
+    let fin = 0; const done = () => { if (!fin) { fin = 1; res(); } };
+    const speakWith = (voice, retry) => {
+      try {
+        const ss = speechSynthesis;
+        if (ss.speaking || ss.pending) ss.cancel();
+        if (ss.paused) ss.resume();
+        const u = new SpeechSynthesisUtterance(t);
+        if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = 'es-ES';
+        u.rate = VS.rate; u.volume = 1;
+        let began = 0;
+        u.onstart = () => { began = 1; SND.started++; SND.err = ''; };
+        const t1 = Date.now();
+        u.onend = () => { if (!began && !retry && Date.now() - t1 < 400) { SND.err ||= 'ended-silently'; speakWith(null, true); } else { if (!began) SND.err ||= 'ended-silently'; done(); } };
+        u.onerror = e => { SND.err = e.error || 'error'; if (!began && !retry && e.error !== 'interrupted' && e.error !== 'canceled') speakWith(null, true); else done(); };
+        // אם הקול שנבחר לא מתחיל לדבר (קורה ב-Safari), מנסים שוב עם קול ברירת המחדל
+        if (!retry) setTimeout(() => { if (!began && !fin && !S.paused) { SND.err ||= 'no-start'; speakWith(null, true); } }, 2500);
+        setTimeout(done, 4000 + t.length * 130);
+        ss.speak(u); return true;
+      } catch (e) { SND.err = String(e); return false; }
+    };
     if (window.speechSynthesis && esVoices.length) { if (speakWith(voiceFor(o.v ? 1 : 0))) return; }
-    if (ttsNS) { ttsNS.speak(t, { language: 'es', rate: Math.max(.7, VS.rate + .05), voice: o.v ? VS.tb : VS.ta }).then(res, res); return; }
+    if (ttsNS) { ttsNS.speak(t, { language: 'es', rate: Math.max(.7, VS.rate + .05), voice: o.v ? VS.tb : VS.ta }).then(() => { SND.started++; done(); }, e => { SND.err = String(e); done(); }); return; }
     if (window.speechSynthesis && speakWith(null)) return;
-    res();
+    SND.err = 'no-speech'; done();
   });
+}
+async function soundCheck() {
+  const out = $('#sndres'); if (!out) return;
+  out.innerHTML = 'בודק… אמור להישמע "Hola, ¿qué tal?"';
+  const before = SND.started; SND.err = '';
+  await say('Hola, ¿qué tal?');
+  const ok = SND.started > before, has = !!window.speechSynthesis;
+  const tips = ['באייפון: לבדוק שמתג השקט בצד הטלפון לא דלוק (פס כתום). במצב שקט Safari לא משמיע דיבור.', 'להגביר את הווליום בזמן ההשמעה, ולבדוק שלא מחוברות אוזניות בלוטות\' אחרות.', 'לסגור את Safari לגמרי, לפתוח שוב, ולגעת במסך לפני ההשמעה.'];
+  out.innerHTML = ok ? `<b style="color:var(--ok)">הטלפון התחיל להשמיע.</b> אם בכל זאת לא שמעתם כלום, הבעיה בהגדרות השמע של הטלפון:<ul>${tips.map(x => `<li>${x}</li>`).join('')}</ul>`
+    : `<b style="color:var(--redd)">הטלפון לא השמיע.</b><ul>${tips.map(x => `<li>${x}</li>`).join('')}</ul>`;
+  out.innerHTML += `<div class="mute">פרטים: דיבור ${has ? 'נתמך' : 'לא נתמך'} · קולות ספרדיים: ${esVoices.length} · קול: ${esc(voiceFor(0)?.name || 'ברירת מחדל')}${SND.err ? ' · שגיאה: ' + esc(SND.err) : ''}</div>`;
 }
 function fillVoiceSel() {
   const a = $('#va'), b = $('#vb'); if (!a || !b) return;
@@ -681,6 +720,7 @@ function viewProfile() {
     <label class="f" for="vb">קול שני (דובר/ת שני/ה בשיחה)</label><select class="t" id="vb"></select>
     <label class="f" for="vr">מהירות</label><select class="t" id="vr">${[[.65, 'איטית מאוד'], [.75, 'איטית'], [.85, 'רגילה'], [1, 'מהירה']].map(([r, n]) => `<option value="${r}" ${VS.rate === r ? 'selected' : ''}>${n}</option>`).join('')}</select>
     <div class="row" style="margin-top:12px"><button class="btn y" data-act="vtest" data-v="0">השמעה – קול ראשי</button><button class="btn g" data-act="vtest" data-v="1">השמעה – קול שני</button></div>
+    <button class="btn w g" data-act="sndcheck" style="margin-top:10px">בדיקת שמע (אם לא שומעים כלום)</button><div id="sndres" class="small" style="margin-top:8px"></div>
     <p class="small mute" style="margin-bottom:0">באייפון אפשר להוריד קולות ספרדיים איכותיים יותר בחינם: הגדרות ← נגישות ← תוכן מוקרא ← קולות ← ספרדית (למשל Mónica או Jorge בגרסה המשופרת). אחרי ההורדה סגרו ופתחו את האפליקציה, והקול יופיע כאן.</p></div>
    <div class="card"><button class="btn g w" data-act="switch">החלפת משתמש</button></div>
    <div class="card"><a href="#events" class="btn y w">חגים ואירועים</a></div>
@@ -715,6 +755,7 @@ document.addEventListener('click', e => {
   if (a === 'qexit') { const z = S.quiz; S.quiz = null; go(z?.kind === 'lesson' || z?.kind === 'gram' ? 'lesson-' + z.id : 'home'); return; }
   if (a === 'bkcopy') { const all = {}; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('esfam.') && k !== 'esfam.me') all[k] = localStorage.getItem(k); } } catch {} const code = btoa(unescape(encodeURIComponent(JSON.stringify(all)))); navigator.clipboard?.writeText(code).then(() => { $('#bkmsg').textContent = 'הקוד הועתק. שלחו אותו לעצמכם (וואטסאפ / מייל) והדביקו בטלפון השני.'; }, () => { $('#bkin').value = code; $('#bkmsg').textContent = 'העתיקו את הקוד מהתיבה למטה.'; }); return; }
   if (a === 'bkload') { try { const all = JSON.parse(decodeURIComponent(escape(atob($('#bkin').value.trim())))); for (const [k, v] of Object.entries(all)) if (k.startsWith('esfam.')) localStorage.setItem(k, v); S.members = LS.get('members', S.members); S.events = LS.get('events', []); S.prog = LS.get('prog.' + S.meId, null) || emptyProg(); $('#bkmsg').textContent = 'השחזור הושלם ✓'; go('home'); } catch { $('#bkmsg').textContent = 'הקוד לא תקין. נסו להעתיק אותו שוב.'; } return; }
+  if (a === 'sndcheck') { soundCheck(); return; }
   if (a === 'vtest') { say(b.dataset.v === '1' ? '¡Hola! Me llamo Pablo. Soy de Sevilla.' : '¡Hola! ¿Cómo te llamas? Yo me llamo Lucía.', { v: +b.dataset.v }); return; }
   if (a === 'sayline') { say(b.dataset.es, { v: +b.dataset.v }); return; }
   if (a === 'playall') { playAll(b.dataset.id); return; }
