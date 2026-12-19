@@ -97,7 +97,16 @@ function softRender() { const v = curView(); if (!['quiz', 'lesson', 'dict', 'pr
 
 // ---------- הגייה ----------
 let ttsNS = null, esVoices = [];
-function pickVoice() { try { const vs = speechSynthesis.getVoices().filter(v => /^es/i.test(v.lang)); esVoices = [...vs.filter(v => /es[-_]ES/i.test(v.lang)), ...vs.filter(v => !/es[-_]ES/i.test(v.lang))]; } catch {} }
+const VS = Object.assign({ a: '', b: '', rate: .85, ta: 'airy', tb: 'rounded' }, LS.get('voice', {}));
+const NOVELTY = /eddy|flo\b|grandma|grandpa|reed|rocko|sandy|shelley|albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|junior|kathy|fred|ralph/i;
+const goodV = v => /enhanced|premium|mejorad|neural|natural/i.test(v.name) ? 0 : /m[oó]nica|jorge|paulina|juan|marisol|diego|carlos|google|helena|laura|pablo|elvira|alvaro|lucia/i.test(v.name) ? 1 : NOVELTY.test(v.name) ? 3 : 2;
+function pickVoice() { try { const vs = speechSynthesis.getVoices().filter(v => /^es/i.test(v.lang)); esVoices = vs.sort((x, y) => ((goodV(x) > 2) - (goodV(y) > 2)) || (/es[-_]ES/i.test(y.lang) - /es[-_]ES/i.test(x.lang)) || goodV(x) - goodV(y)); fillVoiceSel(); } catch {} }
+function voiceFor(v) {
+  const want = v ? VS.b : VS.a, found = esVoices.find(x => x.voiceURI === want);
+  if (found) return found;
+  if (!v) return esVoices[0];
+  const a = voiceFor(0), ok = x => x !== a && goodV(x) <= 2; return esVoices.find(x => ok(x) && x.lang === a?.lang) || esVoices.find(ok) || a;
+}
 if (window.speechSynthesis) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
 window.claude?.use?.('tts').then(t => { ttsNS = t; }).catch(() => {});
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -105,12 +114,21 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 function say(text, o = {}) {
   const t = String(text).replace(/\([^)]*\)/g, '').replace(/\.\.\.|…/g, '').replace(/\s*\/\s*/g, ', ');
   return new Promise(res => {
-    const speakWith = voice => { try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = 'es-ES'; u.rate = .85; u.pitch = o.v ? .9 : 1.1; let fin = 0; const done = () => { if (!fin) { fin = 1; res(); } }; u.onend = done; u.onerror = done; setTimeout(done, 1500 + t.length * 120); speechSynthesis.speak(u); return true; } catch { return false; } };
-    if (window.speechSynthesis && esVoices.length) { const v = o.v && esVoices.length > 1 ? esVoices[1] : esVoices[0]; if (speakWith(v)) return; }
-    if (ttsNS) { ttsNS.speak(t, { language: 'es', rate: .9, voice: o.v ? 'rounded' : 'airy' }).then(res, res); return; }
+    const speakWith = voice => { try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = 'es-ES'; u.rate = VS.rate; let fin = 0; const done = () => { if (!fin) { fin = 1; res(); } }; u.onend = done; u.onerror = done; setTimeout(done, 1500 + t.length * 120); speechSynthesis.speak(u); return true; } catch { return false; } };
+    if (window.speechSynthesis && esVoices.length) { if (speakWith(voiceFor(o.v ? 1 : 0))) return; }
+    if (ttsNS) { ttsNS.speak(t, { language: 'es', rate: Math.max(.7, VS.rate + .05), voice: o.v ? VS.tb : VS.ta }).then(res, res); return; }
     if (window.speechSynthesis && speakWith(null)) return;
     res();
   });
+}
+function fillVoiceSel() {
+  const a = $('#va'), b = $('#vb'); if (!a || !b) return;
+  let opts;
+  if (esVoices.length) opts = esVoices.map(v => [v.voiceURI, `${v.name} · ${v.lang}${goodV(v) === 0 ? ' ★' : ''}`]);
+  else if (ttsNS) opts = [['buttery', 'Buttery'], ['airy', 'Airy'], ['glassy', 'Glassy'], ['rounded', 'Rounded']];
+  else { a.innerHTML = b.innerHTML = '<option>אין קולות ספרדיים בטלפון הזה</option>'; return; }
+  const cur = esVoices.length ? [voiceFor(0)?.voiceURI, voiceFor(1)?.voiceURI] : [VS.ta, VS.tb];
+  [a, b].forEach((sel, i) => { sel.innerHTML = opts.map(([val, n]) => `<option value="${esc(val)}" ${val === cur[i] ? 'selected' : ''}>${esc(n)}</option>`).join(''); });
 }
 function hush() { try { speechSynthesis.cancel(); } catch {} try { ttsNS?.stop(); } catch {} }
 const SPK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg>';
@@ -180,6 +198,7 @@ function route() {
   if (v === 'graph') drawGraph();
   if (v === 'dict') $('#dq')?.addEventListener('input', e => { S.dictQ = e.target.value; S.dictN = 60; $('#dres').innerHTML = dictRows(); });
   if (v === 'quiz') $('#ans')?.focus();
+  if (v === 'profile') fillVoiceSel();
   if (v !== 'talk' && v !== 'lesson') { S.playTok = (S.playTok || 0) + 1; }
   hot();
 }
@@ -624,6 +643,12 @@ function viewProfile() {
     <label class="f" for="g1">יעד לסיום רמה 1</label><input class="t" type="date" id="g1" value="${esc(g.g1)}">
     <label class="f" for="g2">יעד לסיום רמה 2</label><input class="t" type="date" id="g2" value="${esc(g.g2)}">
     <button class="btn w" style="margin-top:14px">שמירה</button></form></div>
+   <div class="card"><h3>קול ההקראה</h3><p class="small mute" style="margin-top:0">הקולות תלויים בטלפון. הבחירה נשמרת בטלפון הזה.</p>
+    <label class="f" for="va">קול ראשי (מילים ודובר/ת ראשון/ה בשיחה)</label><select class="t" id="va"></select>
+    <label class="f" for="vb">קול שני (דובר/ת שני/ה בשיחה)</label><select class="t" id="vb"></select>
+    <label class="f" for="vr">מהירות</label><select class="t" id="vr">${[[.65, 'איטית מאוד'], [.75, 'איטית'], [.85, 'רגילה'], [1, 'מהירה']].map(([r, n]) => `<option value="${r}" ${VS.rate === r ? 'selected' : ''}>${n}</option>`).join('')}</select>
+    <div class="row" style="margin-top:12px"><button class="btn y" data-act="vtest" data-v="0">השמעה – קול ראשי</button><button class="btn g" data-act="vtest" data-v="1">השמעה – קול שני</button></div>
+    <p class="small mute" style="margin-bottom:0">באייפון אפשר להוריד קולות ספרדיים איכותיים יותר בחינם: הגדרות ← נגישות ← תוכן מוקרא ← קולות ← ספרדית (למשל Mónica או Jorge בגרסה המשופרת). אחרי ההורדה סגרו ופתחו את האפליקציה, והקול יופיע כאן.</p></div>
    <div class="card"><button class="btn g w" data-act="switch">החלפת משתמש</button></div>
    <div class="card"><a href="#events" class="btn y w">חגים ואירועים</a></div>
    ${S.dbState === 'local' ? `<div class="card"><h3>גיבוי והעברה לטלפון אחר</h3>${syncBanner()}
@@ -657,6 +682,7 @@ document.addEventListener('click', e => {
   if (a === 'qexit') { const z = S.quiz; S.quiz = null; go(z?.kind === 'lesson' || z?.kind === 'gram' ? 'lesson-' + z.id : 'home'); return; }
   if (a === 'bkcopy') { const all = {}; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('esfam.') && k !== 'esfam.me') all[k] = localStorage.getItem(k); } } catch {} const code = btoa(unescape(encodeURIComponent(JSON.stringify(all)))); navigator.clipboard?.writeText(code).then(() => { $('#bkmsg').textContent = 'הקוד הועתק. שלחו אותו לעצמכם (וואטסאפ / מייל) והדביקו בטלפון השני.'; }, () => { $('#bkin').value = code; $('#bkmsg').textContent = 'העתיקו את הקוד מהתיבה למטה.'; }); return; }
   if (a === 'bkload') { try { const all = JSON.parse(decodeURIComponent(escape(atob($('#bkin').value.trim())))); for (const [k, v] of Object.entries(all)) if (k.startsWith('esfam.')) localStorage.setItem(k, v); S.members = LS.get('members', S.members); S.events = LS.get('events', []); S.prog = LS.get('prog.' + S.meId, null) || emptyProg(); $('#bkmsg').textContent = 'השחזור הושלם ✓'; go('home'); } catch { $('#bkmsg').textContent = 'הקוד לא תקין. נסו להעתיק אותו שוב.'; } return; }
+  if (a === 'vtest') { say(b.dataset.v === '1' ? '¡Hola! Me llamo Pablo. Soy de Sevilla.' : '¡Hola! ¿Cómo te llamas? Yo me llamo Lucía.', { v: +b.dataset.v }); return; }
   if (a === 'sayline') { say(b.dataset.es, { v: +b.dataset.v }); return; }
   if (a === 'playall') { playAll(b.dataset.id); return; }
   if (a === 'hetog') { S.showHe = !S.showHe; route(); return; }
@@ -675,7 +701,14 @@ document.addEventListener('click', e => {
   if (a === 'more') { S.dictN += 100; $('#dres').innerHTML = dictRows(); return; }
   if (a === 'delev') { const id = b.dataset.id; S.events = S.events.filter(x => x.id !== id); LS.set('events', S.events); S.db?.doc('events/' + id).delete().catch(() => {}); route(); return; }
 });
-document.addEventListener('change', e => { if (e.target.id === 'df') { S.dictF = e.target.value; S.dictN = 60; $('#dres').innerHTML = dictRows(); } });
+document.addEventListener('change', e => {
+  const id = e.target.id;
+  if (id === 'va' || id === 'vb' || id === 'vr') {
+    if (id === 'vr') VS.rate = +e.target.value;
+    else if (esVoices.length) VS[id === 'va' ? 'a' : 'b'] = e.target.value;
+    else VS[id === 'va' ? 'ta' : 'tb'] = e.target.value;
+    LS.set('voice', VS); say(id === 'vb' ? 'Me llamo Pablo.' : 'Me llamo Lucía.', { v: id === 'vb' ? 1 : 0 }); return;
+  } if (e.target.id === 'df') { S.dictF = e.target.value; S.dictN = 60; $('#dres').innerHTML = dictRows(); } });
 document.addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target;
