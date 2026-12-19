@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ספרדית">
+<meta name="theme-color" content="#c60b1e">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<link rel="manifest" href="manifest.json">
+<title>ספרדית למשפחה</title>
+<meta name="claude:search" content="Family Spanish-learning app in Hebrew for phones. Each family member picks their profile and studies lessons, a searchable Spanish–Hebrew dictionary, quizzes and exams, and a personal review area for difficult words with spaced repetition. Includes a progress chart against a goal plan and a calendar of Spanish and Madrid holidays with vocabulary. Red and yellow Madrid look, like a language course or flashcard app.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#fbf8f3,#16110e);--card:light-dark(#ffffff,#221a16);--ink:light-dark(#1d1a17,#f4ede6);--mute:light-dark(#6b625b,#b3a89f);
+--red:#c60b1e;--redd:light-dark(#a00918,#e2283b);--yel:#f1bf00;--line:light-dark(#e8e1d8,#3a2f29);--ok:light-dark(#1f7a4d,#4cc38a);--bad:light-dark(#c60b1e,#ff6b78);
+--soft:light-dark(#fff3cc,#3a3014);--redsoft:light-dark(#fde7e9,#3d1a1e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Rubik,system-ui,-apple-system,"Segoe UI",Arial,sans-serif;overflow-x:clip;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+body.kid{font-size:19px}
+h1,h2,h3{line-height:1.1;margin:0 0 .4em;font-weight:800}
+h1{font-size:clamp(30px,8vw,44px)}h2{font-size:24px}h3{font-size:19px}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
+.es{direction:ltr;unicode-bidi:isolate;font-weight:600}
+main{max-width:760px;margin:0 auto;padding:0 16px}
+.top{background:var(--red);color:#fff;position:relative;overflow:hidden}
+.top .in{max-width:760px;margin:0 auto;padding:calc(22px + env(safe-area-inset-top)) 16px 18px;position:relative;z-index:1}
+.top svg.sky{position:absolute;inset:auto 0 0 0;width:100%;height:120px;opacity:.22;pointer-events:none}
+.top small{opacity:.9}
+.top .row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,.16);border:0;border-radius:99px;padding:8px 14px;color:#fff;min-height:40px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin:14px 0}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px}
+.stat b{display:block;font-size:28px;line-height:1.1}
+.stat span{color:var(--mute);font-size:14px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:10px 18px;border-radius:14px;border:0;background:var(--red);color:#fff;font-weight:700}
+.btn.y{background:var(--yel);color:#1d1a17}
+.btn.g{background:transparent;border:2px solid var(--line);color:var(--ink)}
+.btn.w{width:100%}
+.btn:disabled{opacity:.5}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.mute{color:var(--mute)}
+.small{font-size:14px}
+.tag{display:inline-block;font-size:13px;padding:2px 9px;border-radius:99px;background:var(--soft);color:var(--ink)}
+.tag.r{background:var(--redsoft)}
+nav.tabs{position:fixed;inset:auto 0 0 0;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(5,1fr);padding-bottom:env(safe-area-inset-bottom);z-index:5}
+nav.tabs a{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0 9px;color:var(--mute);text-decoration:none;font-size:12px;min-height:58px}
+nav.tabs a.on{color:var(--redd);font-weight:700}
+nav.tabs svg{width:24px;height:24px}
+.list{list-style:none;margin:0;padding:0}
+.list li{display:flex;align-items:center;gap:10px;padding:11px 2px;border-bottom:1px solid var(--line)}
+.list li:last-child{border-bottom:0}
+.list .tx{flex:1}
+.list .tx div:last-child{color:var(--mute);font-size:15px}
+.ico{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;border:0;background:var(--soft);color:var(--ink);flex:none}
+.ico svg{width:22px;height:22px}
+.ico.on{background:var(--yel)}
+.lesson{display:flex;gap:12px;align-items:center;text-decoration:none;color:inherit;padding:12px 2px;border-bottom:1px solid var(--line)}
+.lesson .num{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:var(--soft);flex:none}
+.lesson.done .num{background:var(--ok);color:#fff}
+.lesson.next .num{background:var(--red);color:#fff}
+.bar{height:10px;border-radius:99px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--red);border-radius:99px}
+.bar i.y{background:var(--yel)}
+.seg{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px;margin:0 -2px}
+.seg button{flex:none;border:0;border-radius:99px;padding:9px 16px;background:var(--card);border:1px solid var(--line);min-height:44px}
+.seg button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+table.g{width:100%;border-collapse:collapse;margin:6px 0}
+table.g td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+table.g td:first-child{direction:ltr;text-align:left;font-weight:600;width:55%}
+.flash{min-height:220px;border-radius:22px;background:var(--red);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;border:0;width:100%}
+.flash .big{font-size:clamp(28px,8vw,40px);font-weight:800;direction:ltr}
+.flash .he{font-size:22px;margin-top:10px;color:var(--yel)}
+.q .prompt{font-size:clamp(26px,7vw,36px);font-weight:800;text-align:center;margin:18px 0 6px}
+.q .hint{text-align:center;color:var(--mute);margin-bottom:14px}
+.opts{display:grid;gap:10px}
+.opt{min-height:56px;padding:12px 16px;border-radius:14px;border:2px solid var(--line);background:var(--card);text-align:start;font-size:18px}
+.opt.ok{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,var(--card))}
+.opt.bad{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,var(--card))}
+input.t,select.t,textarea.t{width:100%;font-size:17px;padding:12px 14px;border-radius:12px;border:2px solid var(--line);background:var(--card);min-height:48px}
+input.ltr{direction:ltr;text-align:left}
+label.f{display:block;margin:10px 0 4px;font-weight:500}
+.fb{margin-top:12px;padding:12px 14px;border-radius:14px;font-weight:500}
+.fb.ok{background:color-mix(in srgb,var(--ok) 16%,transparent)}
+.fb.bad{background:color-mix(in srgb,var(--bad) 14%,transparent)}
+.prog{display:flex;gap:4px;margin:8px 0 2px}
+.prog i{flex:1;height:6px;border-radius:9px;background:var(--line)}
+.prog i.ok{background:var(--ok)}.prog i.bad{background:var(--bad)}.prog i.cur{background:var(--yel)}
+.who{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}
+.who button{min-height:110px;border-radius:20px;border:2px solid var(--line);background:var(--card);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:20px;font-weight:700}
+.av{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:800;font-size:22px}
+.ev{border-inline-start:6px solid var(--yel)}
+.ev.b{border-inline-start-color:var(--red)}
+.ev.c{border-inline-start-color:var(--ok)}
+.evd{font-weight:800;color:var(--redd)}
+details summary{cursor:pointer;list-style:none}
+details summary::-webkit-details-marker{display:none}
+.chart{width:100%;height:260px;display:block}
+.fam .r{display:grid;grid-template-columns:5.5em 1fr 3.2em;gap:8px;align-items:center;margin:9px 0}
+.banner{background:var(--soft);border-radius:12px;padding:10px 14px;margin:12px 0;font-size:15px}
+.center{text-align:center}
+.hide{display:none!important}
+@media (prefers-reduced-motion:no-preference){.flash,.opt{transition:background .15s,border-color .15s}}
+</style>
+</head>
+<body>
+<div id="app"><div class="top"><div class="in"><h1>ספרדית למשפחה</h1><small>טוען…</small></div></div></div>
+<nav class="tabs hide" id="tabs" aria-label="ניווט">
+ <a href="#home" data-t="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>בית</a>
+ <a href="#lessons" data-t="lessons"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5"/></svg>שיעורים</a>
+ <a href="#dict" data-t="dict"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5"/></svg>מילון</a>
+ <a href="#me" data-t="me"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6-5.3-3-5.3 3 1.2-6L3.4 9.3l6-.7z"/></svg>אזור אישי</a>
+ <a href="#graph" data-t="graph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V4M4 20h16M8 16l4-5 3 3 5-7"/></svg>התקדמות</a>
+</nav>
+<script src="vocab.js"></script>
+<script src="lessons.js"></script>
+<script src="events.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
