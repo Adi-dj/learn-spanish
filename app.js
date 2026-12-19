@@ -199,7 +199,7 @@ function route() {
   if (v === 'dict') $('#dq')?.addEventListener('input', e => { S.dictQ = e.target.value; S.dictN = 60; $('#dres').innerHTML = dictRows(); });
   if (v === 'quiz') $('#ans')?.focus();
   if (v === 'profile') fillVoiceSel();
-  if (v !== 'talk' && v !== 'lesson') { S.playTok = (S.playTok || 0) + 1; }
+  if (v !== 'talk' && v !== 'lesson') { S.playTok = (S.playTok || 0) + 1; S.playing = null; S.paused = false; }
   hot();
 }
 const top = (title, sub, extra = '') => `<div class="top">${SKY}<div class="in"><div class="row"><div><h1>${title}</h1>${sub ? `<small>${sub}</small>` : ''}</div>${extra}</div></div></div>`;
@@ -377,6 +377,7 @@ function viewResult() {
 
 // ---------- שיחה ----------
 const D = window.DIALOGS || {};
+S.liveEcho = LS.get('liveEcho', false);
 const SRC = window.SpeechRecognition || window.webkitSpeechRecognition;
 let srOk = !!SRC;
 const NAME_ES = { adi: 'Adi', uri: 'Uri', nadav: 'Nadav', nevo: 'Nevo', nir: 'Nir', rotem: 'Rotem' };
@@ -418,42 +419,60 @@ function talkIntro(id) {
   const dg = D[id]; if (!dg) return '<p class="mute">אין שיחה לשיעור הזה.</p>';
   const res = S.prog.dg[id] || {}, A = dg.r.A.name, B = dg.r.B.name;
   return `<div class="card"><h3>שיחה בין <span class="es">${esc(A)}</span> ל<span class="es">${esc(B)}</span></h3><p class="small mute" style="margin-top:0">הקשיבו לשיחה המלאה, ואז שחקו תפקיד: אתם עונים, והאפליקציה משחקת את הצד השני. בשורות שלכם נכנסים הפרטים שלכם – שם, גיל ומאיפה אתם.</p>
-   <div class="row"><button class="btn y" data-act="playall" data-id="${id}">השמעת כל השיחה</button><button class="btn g" data-act="hetog">${S.showHe ? 'הסתרת התרגום' : 'הצגת התרגום'}</button></div></div>
+   <div class="row" id="pctl">${pctlInner(id)}</div><div class="row" style="margin-top:8px"><button class="btn g" data-act="hetog">${S.showHe ? 'הסתרת התרגום' : 'הצגת התרגום'}</button></div></div>
    <div class="chat" id="chat">${dg.l.map((_, i) => bubble(dg, i, false)).join('')}</div>
    <div class="card"><h3>משחק תפקידים</h3><div class="grid2">
     <button class="btn" data-act="talkgo" data-id="${id}" data-r="A">אני <span class="es">${esc(A)}</span>${res.A != null ? ` · ${res.A}%` : ''}</button>
     <button class="btn" data-act="talkgo" data-id="${id}" data-r="B">אני <span class="es">${esc(B)}</span>${res.B != null ? ` · ${res.B}%` : ''}</button></div>
-    <p class="small mute" style="margin-bottom:0">כדאי לשחק את שני התפקידים. 70% ומעלה מסמן את השיחה כהושלמה.</p></div>`;
+    <p class="small mute" style="margin-bottom:0">כדאי לשחק את שני התפקידים. 70% ומעלה מסמן את השיחה כהושלמה.</p></div>
+   <div class="card"><h3>שיחה רציפה</h3><p class="small mute" style="margin-top:0">האפליקציה אומרת את השורות של הצד השני, ואתם עונים בקול. כשסיימתם לענות לוחצים "עניתי", והשיחה ממשיכה. בלי ציון, רק תרגול דיבור.</p>
+    <div class="grid2"><button class="btn y" data-act="livego" data-id="${id}" data-r="A">אני <span class="es">${esc(A)}</span></button><button class="btn y" data-act="livego" data-id="${id}" data-r="B">אני <span class="es">${esc(B)}</span></button></div>
+    <label class="small" style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="lecho" ${S.liveEcho ? 'checked' : ''}> להשמיע את התשובה הנכונה אחרי כל תשובה שלי</label></div>`;
+}
+const pctlInner = id => S.playing === id
+  ? `<button class="btn y" data-act="ppause">${S.paused ? '▶ המשך' : '⏸ השהייה'}</button><button class="btn g" data-act="pstop">⏹ עצירה</button>`
+  : `<button class="btn y" data-act="playall" data-id="${id}">▶ השמעת כל השיחה</button>`;
+function setPctl(id) { const c = $('#pctl'); if (c && id) c.innerHTML = pctlInner(id); }
+async function holdIfPaused(alive) { while (S.paused && alive()) await sleep(200); }
+// משמיע שורה; השהייה באמצע עוצרת את הדיבור ומשמיעה את השורה מחדש אחרי ההמשך
+async function speakLine(text, v, alive) {
+  for (;;) {
+    await holdIfPaused(alive); if (!alive()) return false;
+    const t0 = Date.now(); await say(text, { v });
+    if (!alive()) return false;
+    if (S.paused) continue;
+    await sleep(Date.now() - t0 < 500 ? 1600 : 300);
+    await holdIfPaused(alive); return alive();
+  }
 }
 async function playAll(id) {
-  const dg = D[id], tok = S.playTok = (S.playTok || 0) + 1;
-  for (let i = 0; i < dg.l.length; i++) {
-    if (S.playTok !== tok) return;
-    document.querySelectorAll('#chat .bub').forEach((b, j) => b.classList.toggle('now', j === i));
-    document.querySelectorAll('#chat .bub')[i]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    const ln = dg.l[i], t0 = Date.now();
-    await say(fill(ln[1], who(dg, ln[0], false)), { v: ln[0] === 'B' ? 1 : 0 });
-    if (Date.now() - t0 < 500) await sleep(1600); else await sleep(250);
+  const dg = D[id], tok = S.playTok = (S.playTok || 0) + 1, alive = () => S.playTok === tok;
+  S.playing = id; S.paused = false; setPctl(id);
+  for (let i = 0; i < dg.l.length && alive(); i++) {
+    const bubs = document.querySelectorAll('#chat .bub');
+    bubs.forEach((b, j) => b.classList.toggle('now', j === i));
+    bubs[i]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const ln = dg.l[i];
+    if (!await speakLine(fill(ln[1], who(dg, ln[0], false)), ln[0] === 'B' ? 1 : 0, alive)) break;
   }
-  document.querySelectorAll('#chat .bub').forEach(b => b.classList.remove('now'));
+  if (alive()) { S.playing = null; S.paused = false; setPctl(id); document.querySelectorAll('#chat .bub').forEach(b => b.classList.remove('now')); }
 }
-function talkStart(id, role) {
-  S.talk = { lid: id, role, i: 0, res: [], mode: S.talkMode || (isKid() ? 'pick' : 'tiles'), answered: null, opts: null, tiles: null, picked: [] };
+function talkStart(id, role, live) {
+  S.playTok = (S.playTok || 0) + 1; S.playing = null; S.paused = false;
+  S.talk = { lid: id, role, live: !!live, hint: false, i: 0, res: [], mode: S.talkMode || (isKid() ? 'pick' : 'tiles'), answered: null, opts: null, tiles: null, picked: [] };
   go('talk'); talkRun();
 }
 async function talkRun() {
-  const z = S.talk, dg = D[z.lid], tok = z.tok = (z.tok || 0) + 1;
+  const z = S.talk, dg = D[z.lid], tok = z.tok = (z.tok || 0) + 1, alive = () => S.talk === z && z.tok === tok;
   while (z.i < dg.l.length && dg.l[z.i][0] !== z.role) {
     route();
-    const ln = dg.l[z.i], t0 = Date.now();
-    await say(fill(ln[1], who(dg, ln[0], false)), { v: ln[0] === 'B' ? 1 : 0 });
-    if (Date.now() - t0 < 500) await sleep(1600); else await sleep(300);
-    if (S.talk !== z || z.tok !== tok) return;
+    const ln = dg.l[z.i];
+    if (!await speakLine(fill(ln[1], who(dg, ln[0], false)), ln[0] === 'B' ? 1 : 0, alive)) return;
     z.i++;
   }
-  z.answered = null; z.opts = null; z.tiles = null; z.picked = []; z.heard = '';
+  z.answered = null; z.opts = null; z.tiles = null; z.picked = []; z.heard = ''; z.hint = false;
   route();
-  document.querySelector('.bub.now, .turn')?.scrollIntoView({ block: 'nearest' });
+  document.querySelector('.turn, .bub.now')?.scrollIntoView({ block: 'nearest' });
 }
 function talkPrep(z, dg, info) {
   const ln = dg.l[z.i], model = variants(ln[1], info)[0];
@@ -471,10 +490,18 @@ function talkPrep(z, dg, info) {
 function viewTalk() {
   const z = S.talk, dg = D[z.lid], l = LBY[z.lid], me_ = who(dg, z.role, true);
   const hist = dg.l.slice(0, z.i + 1).map((ln, i) => i < z.i || ln[0] !== z.role ? bubble(dg, i, ln[0] === z.role, i === z.i ? 'now' : '') : '').join('');
-  const head = top(`שיחה · ${esc(l.he)}`, `את/ה משחק/ת את ${esc(dg.r[z.role].name)}`, `<button class="chip" data-act="talkexit">יציאה</button>`);
+  const head = top(`${z.live ? 'שיחה רציפה' : 'שיחה'} · ${esc(l.he)}`, `את/ה משחק/ת את ${esc(dg.r[z.role].name)}`, `<button class="chip" data-act="talkexit">יציאה</button>`);
   if (z.i >= dg.l.length) return head + talkResult();
   const ln = dg.l[z.i];
-  if (ln[0] !== z.role) return head + `<main><div class="chat">${hist}</div><p class="center mute">${esc(dg.r[ln[0]].name)} מדבר/ת…</p></main>`;
+  if (ln[0] !== z.role) return head + `<main><div class="chat">${hist}</div><p class="center mute">${S.paused ? 'מושהה' : esc(dg.r[ln[0]].name) + ' מדבר/ת…'}</p>
+   <div class="row" style="justify-content:center"><button class="btn y" data-act="ppause">${S.paused ? '▶ המשך' : '⏸ השהייה'}</button><button class="btn g" data-act="talkexit">⏹ עצירה</button></div></main>`;
+  if (z.live) {
+    const model = variants(ln[1], me_)[0];
+    return head + `<main><div class="chat">${hist}</div><div class="card turn"><span class="tag">תורך · ענו בקול</span>
+     <p style="font-size:20px;font-weight:700;margin:8px 0 10px">${esc(fill(ln[2], me_, 1))}</p>
+     ${z.hint ? `<div class="row" style="margin-bottom:6px">${spk(model)}<span class="es" style="font-size:19px">${esc(model)}</span></div>` : `<button class="btn g" data-act="thint">רמז: איך אומרים?</button>`}
+     <button class="btn w" data-act="tlive" id="tlv" style="margin-top:12px">עניתי · המשך ▶</button></div></main>`;
+  }
   const model = talkPrep(z, dg, me_), a = z.answered;
   const modes = [['pick', 'בחירה'], ['tiles', 'סידור מילים'], ['type', 'הקלדה'], ...(srOk ? [['mic', 'דיבור']] : [])];
   let input = '';
@@ -502,6 +529,12 @@ function talkAnswer(ok, val) {
 }
 function talkResult() {
   const z = S.talk, ok = z.res.filter(r => r.ok).length, sc = z.res.length ? Math.round(ok / z.res.length * 100) : 0;
+  if (z.live) {
+    const other = z.role === 'A' ? 'B' : 'A', dg = D[z.lid];
+    return `<main><div class="card center"><div style="font-size:44px">🎉</div><h3>¡Muy bien! סיימתם את השיחה</h3>
+     <div class="row" style="justify-content:center"><button class="btn" data-act="livego" data-id="${z.lid}" data-r="${other}">עכשיו אני ${esc(dg.r[other].name)}</button><button class="btn g" data-act="livego" data-id="${z.lid}" data-r="${z.role}">שוב</button></div></div>
+     <div class="card"><h3>השיחה המלאה</h3><div class="chat">${dg.l.map((ln, i) => bubble(dg, i, ln[0] === z.role)).join('')}</div></div></main>`;
+  }
   if (!z.saved) { z.saved = 1; const d = S.prog.dg[z.lid] ||= {}; d[z.role] = Math.max(d[z.role] || 0, sc); logAnswer(true); save(); }
   const other = z.role === 'A' ? 'B' : 'A', dg = D[z.lid];
   return `<main><div class="card center"><div style="font-size:56px;font-weight:800;color:${sc >= 70 ? 'var(--ok)' : 'var(--redd)'}">${sc}%</div>
@@ -687,8 +720,17 @@ document.addEventListener('click', e => {
   if (a === 'playall') { playAll(b.dataset.id); return; }
   if (a === 'hetog') { S.showHe = !S.showHe; route(); return; }
   if (a === 'golt') { S.lessonTab = 'talk'; S.quiz = null; go('lesson-' + b.dataset.id); return; }
+  if (a === 'livego') { hush(); talkStart(b.dataset.id, b.dataset.r, true); return; }
+  if (a === 'ppause') { S.paused = !S.paused; if (S.paused) hush(); if (S.talk && location.hash === '#talk') route(); else setPctl(S.playing); return; }
+  if (a === 'pstop') { const id = S.playing; S.playTok = (S.playTok || 0) + 1; S.playing = null; S.paused = false; hush(); setPctl(id); document.querySelectorAll('#chat .bub').forEach(x => x.classList.remove('now')); return; }
+  if (a === 'thint') { S.talk.hint = true; route(); return; }
+  if (a === 'tlive') {
+    const z = S.talk, dg = D[z.lid], ln = dg.l[z.i]; z.i++;
+    (async () => { if (S.liveEcho) { route(); await speakLine(fill(ln[1], who(dg, z.role, true)), z.role === 'B' ? 1 : 0, () => S.talk === z); } if (S.talk === z) talkRun(); })();
+    return;
+  }
   if (a === 'talkgo') { hush(); talkStart(b.dataset.id, b.dataset.r); return; }
-  if (a === 'talkexit') { const id = S.talk?.lid; S.talk = null; hush(); S.lessonTab = 'talk'; go('lesson-' + id); return; }
+  if (a === 'talkexit') { const id = S.talk?.lid; S.talk = null; S.paused = false; hush(); S.lessonTab = 'talk'; go('lesson-' + id); return; }
   if (a === 'tmode') { S.talkMode = S.talk.mode = b.dataset.m; route(); return; }
   if (a === 'tpick') { const z = S.talk, dg = D[z.lid], v = z.opts[+b.dataset.i]; talkAnswer(talkCheck(dg.l[z.i], who(dg, z.role, true), v, 1), v); return; }
   if (a === 'ttile') { S.talk.picked.push(+b.dataset.i); route(); return; }
@@ -703,6 +745,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const id = e.target.id;
+  if (id === 'lecho') { S.liveEcho = e.target.checked; LS.set('liveEcho', S.liveEcho); return; }
   if (id === 'va' || id === 'vb' || id === 'vr') {
     if (id === 'vr') VS.rate = +e.target.value;
     else if (esVoices.length) VS[id === 'va' ? 'a' : 'b'] = e.target.value;
