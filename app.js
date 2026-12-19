@@ -31,6 +31,8 @@ const LS = {
 const S = { db: null, dbState: 'wait', members: LS.get('members', []), meId: LS.get('me', null), prog: null, events: LS.get('events', []), all: {}, quiz: null, dictQ: '', dictF: 'all', dictN: 60, lessonTab: 'words', flash: null };
 const me = () => S.members.find(m => m.id === S.meId) || null;
 const isKid = () => me()?.role === 'kid';
+// בלי כתיבה, דגש על שמיעה: ברירת מחדל לילדים (ניר) ולנבו; אפשר לשנות בפרופיל
+const listenOnly = () => { const m = me(); return m ? (m.listen ?? (m.role === 'kid' || m.id === 'nevo')) : false; };
 const emptyProg = () => ({ w: {}, ls: {}, ex: {}, log: {}, dg: {}, u: 0 });
 
 let saveT = null, saving = false, dirty = false;
@@ -306,7 +308,7 @@ function viewLesson(id) {
   else if (t === 'cards') body = flashView(id);
   else if (t === 'grammar') body = l.g.map(g => `<div class="card"><h3>${esc(g.h)}</h3>${g.p ? `<p style="margin:0 0 6px">${esc(g.p)}</p>` : ''}${g.t ? `<table class="g">${g.t.map(r => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('')}</table>` : ''}</div>`).join('');
   else if (t === 'talk') body = talkIntro(id);
-  else body = `<div class="card"><h3>בוחן שיעור ${l.n}</h3><p>${isKid() ? '6 שאלות בחירה על מילות השיעור.' : '10 שאלות: אוצר מילים, האזנה, כתיבה ודקדוק.'} ציון 70% ומעלה מסמן את השיעור כהושלם.</p>
+  else body = `<div class="card"><h3>בוחן שיעור ${l.n}</h3><p>${isKid() ? '6 שאלות, רובן האזנה, בלי כתיבה.' : listenOnly() ? '10 שאלות: בעיקר האזנה, וגם אוצר מילים ודקדוק. בלי כתיבה.' : '10 שאלות: אוצר מילים, האזנה, כתיבה ודקדוק.'} ציון 70% ומעלה מסמן את השיעור כהושלם.</p>
     ${S.prog.ls[id] ? `<p class="tag">הושלם · ${S.prog.ls[id].s}% · ${fmtDate(S.prog.ls[id].d)}</p>` : ''}
     <button class="btn w" data-act="lquiz" data-id="${id}">להתחיל בוחן</button></div>
     ${l.q.length && !isKid() ? `<div class="card"><h3>תרגול דקדוק בלבד</h3><p class="mute small">${l.q.length} משפטי השלמה, בסגנון דפי העבודה.</p><button class="btn g w" data-act="gquiz" data-id="${id}">תרגול השלמה</button></div>` : ''}`;
@@ -365,7 +367,7 @@ function buildQuiz({ title, lids, n, words, gram = .3, onlyGram, kind, id }) {
     const nG = Math.min(gItems.length, Math.round(n * gram));
     let pool = words ? words.map(id => VBY[id]).filter(Boolean) : V.filter(w => lids.includes(w.lid));
     const ws = pick(pool, n - nG);
-    const types = kid ? ['es2he', 'es2he', 'listen', 'he2es'] : ['es2he', 'he2es', 'listen', 'type', 'type'];
+    const types = listenOnly() ? ['listen', 'listen', 'es2he', 'listen', 'he2es'] : ['es2he', 'he2es', 'listen', 'type', 'type'];
     ws.forEach((w, i) => { let t = types[i % types.length]; if (t === 'type' && !typable(w)) t = 'he2es'; qs.push(wordQ(w, t)); });
     pick(gItems, nG).forEach(([lid, i]) => qs.push(gramQ(lid, i)));
   }
@@ -498,7 +500,7 @@ async function playAll(id) {
 }
 function talkStart(id, role, live) {
   S.playTok = (S.playTok || 0) + 1; S.playing = null; S.paused = false;
-  S.talk = { lid: id, role, live: !!live, hint: false, i: 0, res: [], mode: S.talkMode || (isKid() ? 'pick' : 'tiles'), answered: null, opts: null, tiles: null, picked: [] };
+  S.talk = { lid: id, role, live: !!live, hint: false, i: 0, res: [], mode: (listenOnly() && S.talkMode === 'type' ? '' : S.talkMode) || (listenOnly() ? 'pick' : 'tiles'), answered: null, opts: null, tiles: null, picked: [] };
   go('talk'); talkRun();
 }
 async function talkRun() {
@@ -542,7 +544,7 @@ function viewTalk() {
      <button class="btn w" data-act="tlive" id="tlv" style="margin-top:12px">עניתי · המשך ▶</button></div></main>`;
   }
   const model = talkPrep(z, dg, me_), a = z.answered;
-  const modes = [['pick', 'בחירה'], ['tiles', 'סידור מילים'], ['type', 'הקלדה'], ...(srOk ? [['mic', 'דיבור']] : [])];
+  const modes = [['pick', 'בחירה'], ['tiles', 'סידור מילים'], ...(listenOnly() ? [] : [['type', 'הקלדה']]), ...(srOk ? [['mic', 'דיבור']] : [])];
   let input = '';
   if (a) input = '';
   else if (z.mode === 'pick') input = `<div class="opts">${z.opts.map((o, i) => `<button class="opt es" style="text-align:left" data-act="tpick" data-i="${i}">${esc(o)}</button>`).join('')}</div>`;
@@ -706,6 +708,7 @@ function viewProfile() {
    <div class="card"><form id="prof">
     <label class="f" for="pn">שם</label><input class="t" id="pn" value="${esc(m.name)}" required maxlength="30">
     <label class="f" for="pr">שלב</label><select class="t" id="pr">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${m.role === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+    <label class="row" style="margin-top:12px;gap:8px"><input type="checkbox" id="pl" style="width:22px;height:22px" ${listenOnly() ? 'checked' : ''}> בלי משימות כתיבה (דגש על שמיעה)</label>
     <label class="f" for="pb">יום הולדת</label><input class="t" type="date" id="pb" value="${esc(m.birthday || '')}">
     <p class="small mute" style="margin:14px 0 0">פרטים לשיחות – כך תענו כשאתם משחקים תפקיד:</p>
     <label class="f" for="pne">השם באותיות לטיניות</label><input class="t ltr" id="pne" value="${esc(m.nameEs || NAME_ES[m.id] || '')}" maxlength="30" placeholder="Nadav">
@@ -799,7 +802,7 @@ document.addEventListener('submit', async e => {
   if (f.id === 'talkform') { const z = S.talk, dg = D[z.lid], v = $('#tans').value; if (!v.trim()) return; talkAnswer(talkCheck(dg.l[z.i], who(dg, z.role, true), v, .8), v); return; }
   if (f.id === 'tform') { const z = S.quiz, q = z.qs[z.i], val = $('#ans').value; if (!val.trim()) return; const ok = accepts(q.ans).includes(norm(val)) || accepts(q.ans).includes(stripArt(norm(val))); answer(ok, { val }); return; }
   if (f.id === 'addm') { const name = $('#nm').value.trim(); if (!name) return; const m = { id: 'm' + Date.now().toString(36), name, role: $('#nr').value, birthday: $('#nb').value || '', order: S.members.length + 1, start: today() }; await saveMember(m); S.meId = m.id; LS.set('me', m.id); S.prog = emptyProg(); go('home'); return; }
-  if (f.id === 'prof') { const m = { ...me(), name: $('#pn').value.trim() || me().name, role: $('#pr').value, birthday: $('#pb').value, nameEs: $('#pne').value.trim(), gender: $('#pg').value, age: $('#pa').value ? +$('#pa').value : '', from: $('#pf').value.trim() || 'Israel', goal1: $('#g1').value, goal2: $('#g2').value }; await saveMember(m); go('home'); return; }
+  if (f.id === 'prof') { const m = { ...me(), name: $('#pn').value.trim() || me().name, role: $('#pr').value, listen: $('#pl').checked, birthday: $('#pb').value, nameEs: $('#pne').value.trim(), gender: $('#pg').value, age: $('#pa').value ? +$('#pa').value : '', from: $('#pf').value.trim() || 'Israel', goal1: $('#g1').value, goal2: $('#g2').value }; await saveMember(m); go('home'); return; }
   if (f.id === 'addev') { const ev = { title: $('#et').value.trim(), date: $('#ed').value, es: $('#ees').value.trim(), note: $('#en').value.trim(), yearly: $('#ey').checked, by: me().name, ts: Date.now() }; if (!ev.title || !ev.date) return; const id = 'e' + Date.now().toString(36); S.events.push({ id, ...ev }); LS.set('events', S.events); if (S.db) { try { await S.db.doc('events/' + id).set(ev); } catch {} } f.reset(); route(); return; }
 });
 
