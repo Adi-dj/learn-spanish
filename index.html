@@ -108,6 +108,20 @@ details summary::-webkit-details-marker{display:none}
 .fam .r{display:grid;grid-template-columns:5.5em 1fr 3.2em;gap:8px;align-items:center;margin:9px 0}
 .banner{background:var(--soft);border-radius:12px;padding:10px 14px;margin:12px 0;font-size:15px}
 .center{text-align:center}
+.chat{display:flex;flex-direction:column;gap:8px;margin:12px 0}
+.bub{max-width:86%;display:flex;flex-direction:column;gap:2px;text-align:start;padding:10px 14px;border-radius:18px;background:var(--card);border:1px solid var(--line);color:var(--ink);font-size:17px}
+.bub.A{align-self:flex-start;border-start-start-radius:6px}
+.bub.B{align-self:flex-end;background:var(--soft);border-start-end-radius:6px}
+.bub.me{background:var(--red);border-color:var(--red);color:#fff}
+.bub.me .who,.bub.me .he{color:#ffe9a8}
+.bub .who{font-size:12px;color:var(--mute)}
+.bub .es{text-align:left}
+.bub .he{font-size:15px;color:var(--mute)}
+.bub.now{outline:3px solid var(--yel);outline-offset:1px}
+.built{min-height:58px;border:2px dashed var(--line);border-radius:14px;padding:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px}
+.tiles{display:flex;flex-wrap:wrap;gap:8px}
+.tile{min-height:44px;padding:8px 14px;border-radius:12px;border:2px solid var(--line);background:var(--card);font-size:17px;font-weight:600}
+.tile.on{background:var(--soft);border-color:var(--yel)}
 .hide{display:none!important}
 @media (prefers-reduced-motion:no-preference){.flash,.opt{transition:background .15s,border-color .15s}}
 </style>
@@ -124,6 +138,7 @@ details summary::-webkit-details-marker{display:none}
 <script src="vocab.js"></script>
 <script src="lessons.js"></script>
 <script src="events.js"></script>
+<script src="dialogs.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

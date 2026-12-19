@@ -31,7 +31,7 @@ const LS = {
 const S = { db: null, dbState: 'wait', members: LS.get('members', []), meId: LS.get('me', null), prog: null, events: LS.get('events', []), all: {}, quiz: null, dictQ: '', dictF: 'all', dictN: 60, lessonTab: 'words', flash: null };
 const me = () => S.members.find(m => m.id === S.meId) || null;
 const isKid = () => me()?.role === 'kid';
-const emptyProg = () => ({ w: {}, ls: {}, ex: {}, log: {}, u: 0 });
+const emptyProg = () => ({ w: {}, ls: {}, ex: {}, log: {}, dg: {}, u: 0 });
 
 let saveT = null, saving = false, dirty = false;
 function save() { dirty = true; S.prog.u = Date.now(); LS.set('prog.' + S.meId, S.prog); clearTimeout(saveT); saveT = setTimeout(flush, 1200); }
@@ -49,7 +49,7 @@ async function loadProg(id) {
     try {
       const snap = await S.db.doc('progress/' + id).get();
       if (snap.exists) { const d = snap.data(); if ((d.u || 0) >= (S.prog.u || 0)) S.prog = JSON.parse(JSON.stringify(d)); else { dirty = true; flush(); } }
-      for (const k of ['w', 'ls', 'ex', 'log']) S.prog[k] ||= {};
+      for (const k of ['w', 'ls', 'ex', 'log', 'dg']) S.prog[k] ||= {};
       LS.set('prog.' + id, S.prog);
     } catch {}
   }
@@ -66,9 +66,10 @@ async function loadAll() {
   if (S.prog) S.all[S.meId] = S.prog;
 }
 const FAMILY = [['adi','עדי','adult'],['uri','אורי','adult'],['nadav','נדב','teen'],['nevo','נבו','teen'],['nir','ניר','kid'],['rotem','רותם','adult']];
+const FAM_EXTRA = { adi: { nameEs: 'Adi', gender: 'f' }, uri: { nameEs: 'Uri' }, nadav: { nameEs: 'Nadav', age: 15 }, nevo: { nameEs: 'Nevo', age: 13 }, nir: { nameEs: 'Nir', age: 7 }, rotem: { nameEs: 'Rotem' } };
 function goLocal() {
   S.dbState = 'local';
-  if (!S.members.length) { S.members = FAMILY.map(([id, name, role], i) => ({ id, name, role, birthday: '', order: i + 1, start: START, ...(id === 'rotem' ? { goal1: '2027-09-30', goal2: '2028-03-31' } : {}) })); LS.set('members', S.members); }
+  if (!S.members.length) { S.members = FAMILY.map(([id, name, role], i) => ({ id, name, role, birthday: '', order: i + 1, start: START, ...FAM_EXTRA[id], ...(id === 'rotem' ? { goal1: '2027-09-30', goal2: '2028-03-31' } : {}) })); LS.set('members', S.members); }
 }
 function initDb() {
   const timer = setTimeout(() => { if (S.dbState === 'wait') { goLocal(); route(); } }, 10000);
@@ -95,18 +96,23 @@ function initDb() {
 function softRender() { const v = curView(); if (!['quiz', 'lesson', 'dict', 'profile', 'who'].includes(v)) route(); }
 
 // ---------- הגייה ----------
-let ttsNS = null, esVoice = null;
-function pickVoice() { try { const vs = speechSynthesis.getVoices(); esVoice = vs.find(v => v.lang === 'es-ES') || vs.find(v => /^es/.test(v.lang)) || null; } catch {} }
+let ttsNS = null, esVoices = [];
+function pickVoice() { try { const vs = speechSynthesis.getVoices().filter(v => /^es/i.test(v.lang)); esVoices = [...vs.filter(v => /es[-_]ES/i.test(v.lang)), ...vs.filter(v => !/es[-_]ES/i.test(v.lang))]; } catch {} }
 if (window.speechSynthesis) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
 window.claude?.use?.('tts').then(t => { ttsNS = t; }).catch(() => {});
-async function say(text) {
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// o.v: 0/1 – קול הדובר; מחזיר הבטחה שמסתיימת כשהמשפט נגמר
+function say(text, o = {}) {
   const t = String(text).replace(/\([^)]*\)/g, '').replace(/\.\.\.|…/g, '').replace(/\s*\/\s*/g, ', ');
-  if (window.speechSynthesis && esVoice) {
-    try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.voice = esVoice; u.lang = esVoice.lang; u.rate = .85; speechSynthesis.speak(u); return; } catch {}
-  }
-  if (ttsNS) { try { await ttsNS.speak(t, { language: 'es', rate: .9 }); return; } catch {} }
-  if (window.speechSynthesis) { try { const u = new SpeechSynthesisUtterance(t); u.lang = 'es-ES'; u.rate = .85; speechSynthesis.speak(u); } catch {} }
+  return new Promise(res => {
+    const speakWith = voice => { try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = 'es-ES'; u.rate = .85; u.pitch = o.v ? .9 : 1.1; let fin = 0; const done = () => { if (!fin) { fin = 1; res(); } }; u.onend = done; u.onerror = done; setTimeout(done, 1500 + t.length * 120); speechSynthesis.speak(u); return true; } catch { return false; } };
+    if (window.speechSynthesis && esVoices.length) { const v = o.v && esVoices.length > 1 ? esVoices[1] : esVoices[0]; if (speakWith(v)) return; }
+    if (ttsNS) { ttsNS.speak(t, { language: 'es', rate: .9, voice: o.v ? 'rounded' : 'airy' }).then(res, res); return; }
+    if (window.speechSynthesis && speakWith(null)) return;
+    res();
+  });
 }
+function hush() { try { speechSynthesis.cancel(); } catch {} try { ttsNS?.stop(); } catch {} }
 const SPK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg>';
 const STAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6-5.3-3-5.3 3 1.2-6L3.4 9.3l6-.7z"/></svg>';
 const spk = es => `<button class="ico" data-act="say" data-es="${esc(es)}" aria-label="השמע">${SPK}</button>`;
@@ -152,8 +158,9 @@ function route() {
   document.body.classList.toggle('kid', isKid());
   if (!me()) { $('#tabs').classList.add('hide'); app.innerHTML = viewWho(); return; }
   if (!S.prog) { S.prog = LS.get('prog.' + S.meId, null) || emptyProg(); }
+  S.prog.dg ||= {};
   $('#tabs').classList.remove('hide');
-  const tab = { lesson: 'lessons', quiz: '', events: 'home', profile: 'home', exam: 'lessons' }[v] ?? v;
+  const tab = { lesson: 'lessons', talk: 'lessons', quiz: '', events: 'home', profile: 'home', exam: 'lessons' }[v] ?? v;
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === tab));
   let html;
   switch (v) {
@@ -166,12 +173,14 @@ function route() {
     case 'events': html = viewEvents(); break;
     case 'profile': html = viewProfile(); break;
     case 'quiz': html = S.quiz ? viewQuiz() : viewHome(); break;
+    case 'talk': html = S.talk ? viewTalk() : viewLessons(); break;
     default: html = viewHome();
   }
   app.innerHTML = html;
   if (v === 'graph') drawGraph();
   if (v === 'dict') $('#dq')?.addEventListener('input', e => { S.dictQ = e.target.value; S.dictN = 60; $('#dres').innerHTML = dictRows(); });
   if (v === 'quiz') $('#ans')?.focus();
+  if (v !== 'talk' && v !== 'lesson') { S.playTok = (S.playTok || 0) + 1; }
   hot();
 }
 const top = (title, sub, extra = '') => `<div class="top">${SKY}<div class="in"><div class="row"><div><h1>${title}</h1>${sub ? `<small>${sub}</small>` : ''}</div>${extra}</div></div></div>`;
@@ -221,7 +230,7 @@ function viewHome() {
 // ---------- שיעורים ----------
 function viewLessons() {
   const p = S.prog, nl = nextLesson();
-  const lvl = lv => L.filter(l => l.lv === lv).map(l => `<a class="lesson ${p.ls[l.id] ? 'done' : nl?.id === l.id ? 'next' : ''}" href="#lesson-${l.id}"><span class="num">${p.ls[l.id] ? '✓' : l.n}</span><span style="flex:1"><b>${esc(l.he)}</b><br><span class="es mute small">${esc(l.es)}</span></span>${p.ls[l.id] ? `<span class="tag">${p.ls[l.id].s}%</span>` : ''}</a>`).join('');
+  const lvl = lv => L.filter(l => l.lv === lv).map(l => `<a class="lesson ${p.ls[l.id] ? 'done' : nl?.id === l.id ? 'next' : ''}" href="#lesson-${l.id}"><span class="num">${p.ls[l.id] ? '✓' : l.n}</span><span style="flex:1"><b>${esc(l.he)}</b><br><span class="es mute small">${esc(l.es)}</span></span>${talkDone(l.id) ? '<span class="tag">שיחה ✓</span> ' : ''}${p.ls[l.id] ? `<span class="tag">${p.ls[l.id].s}%</span>` : ''}</a>`).join('');
   const exam = (id, name, lv) => { const r = p.ex[id]; return `<button class="btn ${r && r.s >= 70 ? 'g' : 'y'}" data-act="exam" data-id="${id}" data-lv="${lv}">${name}${r ? ` · ${r.s}%` : ''}</button>`; };
   return top('שיעורים', '28 שיעורים בשתי רמות, לפי ספרי הקורס') + `<main>
   <div class="card"><h2>רמה 1 · ספרדית בסיסית</h2><p class="mute small">יעד: ${fmtDate(goals(me()).g1)} ${goals(me()).g1.slice(0, 4)}</p>${lvl(1)}
@@ -233,11 +242,12 @@ function viewLessons() {
 function viewLesson(id) {
   const l = LBY[id]; if (!l) return viewLessons();
   const ws = lessonWords(id), t = S.lessonTab;
-  const tabs = [['words', 'אוצר מילים'], ['cards', 'כרטיסיות'], ['grammar', 'דקדוק'], ['quiz', 'בוחן']];
+  const tabs = [['words', 'אוצר מילים'], ['cards', 'כרטיסיות'], ['grammar', 'דקדוק'], ['talk', 'שיחה'], ['quiz', 'בוחן']];
   let body = '';
   if (t === 'words') body = `<ul class="list">${ws.map(wordRow).join('')}</ul>`;
   else if (t === 'cards') body = flashView(id);
   else if (t === 'grammar') body = l.g.map(g => `<div class="card"><h3>${esc(g.h)}</h3>${g.p ? `<p style="margin:0 0 6px">${esc(g.p)}</p>` : ''}${g.t ? `<table class="g">${g.t.map(r => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('')}</table>` : ''}</div>`).join('');
+  else if (t === 'talk') body = talkIntro(id);
   else body = `<div class="card"><h3>בוחן שיעור ${l.n}</h3><p>${isKid() ? '6 שאלות בחירה על מילות השיעור.' : '10 שאלות: אוצר מילים, האזנה, כתיבה ודקדוק.'} ציון 70% ומעלה מסמן את השיעור כהושלם.</p>
     ${S.prog.ls[id] ? `<p class="tag">הושלם · ${S.prog.ls[id].s}% · ${fmtDate(S.prog.ls[id].d)}</p>` : ''}
     <button class="btn w" data-act="lquiz" data-id="${id}">להתחיל בוחן</button></div>
@@ -340,9 +350,154 @@ function viewResult() {
   const pass = sc >= 70;
   return top(pass ? '¡Fantástico!' : '¡Ánimo! כמעט', esc(z.title)) + `<main>
    <div class="card center"><div style="font-size:56px;font-weight:800;color:${pass ? 'var(--ok)' : 'var(--redd)'}">${sc}%</div><p>${ok} נכונות מתוך ${z.res.length}${z.kind === 'lesson' ? (pass ? ' · השיעור סומן כהושלם' : ' · צריך 70% כדי להשלים את השיעור') : ''}</p>
-   <div class="row" style="justify-content:center"><button class="btn" data-act="qagain">שוב</button><button class="btn g" data-act="go" data-h="${z.kind === 'lesson' || z.kind === 'gram' ? 'lesson-' + z.id : 'home'}">סיום</button></div></div>
+   <div class="row" style="justify-content:center">${z.kind === 'lesson' && pass && D[z.id] ? `<button class="btn y" data-act="golt" data-id="${z.id}">עכשיו – תרגול שיחה</button>` : ''}<button class="btn" data-act="qagain">שוב</button><button class="btn g" data-act="go" data-h="${z.kind === 'lesson' || z.kind === 'gram' ? 'lesson-' + z.id : 'home'}">סיום</button></div></div>
    ${wrong.length ? `<div class="card"><h3>לחזור על אלה</h3><p class="small mute">המילים נוספו לאזור האישי לתרגול.</p><ul class="list">${wrong.map(r => r.q.w ? wordRow(VBY[r.q.w]) : `<li><div class="tx"><div class="es">${esc(r.q.prompt.replace('___', r.q.ans))}</div><div>${esc(r.q.hint)}</div></div></li>`).join('')}</ul></div>` : ''}
   </main>`;
+}
+
+
+// ---------- שיחה ----------
+const D = window.DIALOGS || {};
+const SRC = window.SpeechRecognition || window.webkitSpeechRecognition;
+let srOk = !!SRC;
+const NAME_ES = { adi: 'Adi', uri: 'Uri', nadav: 'Nadav', nevo: 'Nevo', nir: 'Nir', rotem: 'Rotem' };
+function ageFrom(b) { const t = today(); let a = +t.slice(0, 4) - +b.slice(0, 4); if (t.slice(5) < b.slice(5)) a--; return a; }
+function learner() {
+  const m = me(), x = FAM_EXTRA[m.id] || {}, from = (m.from || 'Israel').trim();
+  const age = m.age ? +m.age : x.age && !m.birthday ? x.age : (/^\d{4}-/.test(m.birthday || '') ? ageFrom(m.birthday) : null);
+  return { name: m.name, nameEs: m.nameEs || NAME_ES[m.id] || m.name, g: m.gender || x.gender || '', age, from, fromHe: /^isra/i.test(from) ? 'ישראל' : from };
+}
+function who(dg, r, mine) { const b = dg.r[r]; if (!mine) return { ...b, nameEs: b.name }; const L = learner(); return { ...b, ...L, age: L.age ?? b.age }; }
+function fill(str, info, he, g) {
+  g = g ?? info.g;
+  return str.replace(/\{(name|age|from|fromHe)\}/g, (_, k) => k === 'name' ? (he ? info.name : info.nameEs) : (info[k] ?? ''))
+    .replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, (_, a, b) => g === 'f' ? b : g === 'm' ? a : he ? a + '/' + b : a);
+}
+const variants = (str, info) => info.g ? [fill(str, info)] : [...new Set([fill(str, info, 0, 'm'), fill(str, info, 0, 'f')])];
+const reEsc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function slotRe(str) {
+  const parts = str.split(/(\{\w+\}|\[\[[^\]]+\]\])/);
+  return new RegExp('^' + parts.map(p => /^\{/.test(p) ? '(.+)' : /^\[\[/.test(p) ? '(' + p.slice(2, -2).split('|').map(x => reEsc(norm(x))).join('|') + ')' : reEsc(norm(p))).join('\\s*') + '$');
+}
+function wsim(a, b) {
+  const x = norm(a).split(' '), y = norm(b).split(' '), d = Array.from({ length: x.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= y.length; j++) d[0][j] = j;
+  for (let i = 1; i <= x.length; i++) for (let j = 1; j <= y.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1));
+  return 1 - d[x.length][y.length] / Math.max(x.length, y.length);
+}
+function talkCheck(line, info, input, min) {
+  if (!norm(input)) return false;
+  if (variants(line[1], info).some(v => wsim(v, input) >= min)) return true;
+  return min < 1 && slotRe(line[1]).test(norm(input));
+}
+const talkDone = lid => Object.values(S.prog?.dg?.[lid] || {}).some(s => s >= 70);
+function bubble(dg, i, mine, cls = '') {
+  const ln = dg.l[i], info = who(dg, ln[0], mine), es = fill(ln[1], info), he = fill(ln[2], info, 1);
+  return `<button class="bub ${ln[0]} ${mine ? 'me' : ''} ${cls}" data-act="sayline" data-es="${esc(es)}" data-v="${ln[0] === 'B' ? 1 : 0}"><span class="who">${esc(mine ? 'את/ה' : info.name)}</span><span class="es">${esc(es)}</span>${S.showHe ? `<span class="he">${esc(he)}</span>` : ''}</button>`;
+}
+function talkIntro(id) {
+  const dg = D[id]; if (!dg) return '<p class="mute">אין שיחה לשיעור הזה.</p>';
+  const res = S.prog.dg[id] || {}, A = dg.r.A.name, B = dg.r.B.name;
+  return `<div class="card"><h3>שיחה בין <span class="es">${esc(A)}</span> ל<span class="es">${esc(B)}</span></h3><p class="small mute" style="margin-top:0">הקשיבו לשיחה המלאה, ואז שחקו תפקיד: אתם עונים, והאפליקציה משחקת את הצד השני. בשורות שלכם נכנסים הפרטים שלכם – שם, גיל ומאיפה אתם.</p>
+   <div class="row"><button class="btn y" data-act="playall" data-id="${id}">השמעת כל השיחה</button><button class="btn g" data-act="hetog">${S.showHe ? 'הסתרת התרגום' : 'הצגת התרגום'}</button></div></div>
+   <div class="chat" id="chat">${dg.l.map((_, i) => bubble(dg, i, false)).join('')}</div>
+   <div class="card"><h3>משחק תפקידים</h3><div class="grid2">
+    <button class="btn" data-act="talkgo" data-id="${id}" data-r="A">אני <span class="es">${esc(A)}</span>${res.A != null ? ` · ${res.A}%` : ''}</button>
+    <button class="btn" data-act="talkgo" data-id="${id}" data-r="B">אני <span class="es">${esc(B)}</span>${res.B != null ? ` · ${res.B}%` : ''}</button></div>
+    <p class="small mute" style="margin-bottom:0">כדאי לשחק את שני התפקידים. 70% ומעלה מסמן את השיחה כהושלמה.</p></div>`;
+}
+async function playAll(id) {
+  const dg = D[id], tok = S.playTok = (S.playTok || 0) + 1;
+  for (let i = 0; i < dg.l.length; i++) {
+    if (S.playTok !== tok) return;
+    document.querySelectorAll('#chat .bub').forEach((b, j) => b.classList.toggle('now', j === i));
+    document.querySelectorAll('#chat .bub')[i]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const ln = dg.l[i], t0 = Date.now();
+    await say(fill(ln[1], who(dg, ln[0], false)), { v: ln[0] === 'B' ? 1 : 0 });
+    if (Date.now() - t0 < 500) await sleep(1600); else await sleep(250);
+  }
+  document.querySelectorAll('#chat .bub').forEach(b => b.classList.remove('now'));
+}
+function talkStart(id, role) {
+  S.talk = { lid: id, role, i: 0, res: [], mode: S.talkMode || (isKid() ? 'pick' : 'tiles'), answered: null, opts: null, tiles: null, picked: [] };
+  go('talk'); talkRun();
+}
+async function talkRun() {
+  const z = S.talk, dg = D[z.lid], tok = z.tok = (z.tok || 0) + 1;
+  while (z.i < dg.l.length && dg.l[z.i][0] !== z.role) {
+    route();
+    const ln = dg.l[z.i], t0 = Date.now();
+    await say(fill(ln[1], who(dg, ln[0], false)), { v: ln[0] === 'B' ? 1 : 0 });
+    if (Date.now() - t0 < 500) await sleep(1600); else await sleep(300);
+    if (S.talk !== z || z.tok !== tok) return;
+    z.i++;
+  }
+  z.answered = null; z.opts = null; z.tiles = null; z.picked = []; z.heard = '';
+  route();
+  document.querySelector('.bub.now, .turn')?.scrollIntoView({ block: 'nearest' });
+}
+function talkPrep(z, dg, info) {
+  const ln = dg.l[z.i], model = variants(ln[1], info)[0];
+  if (!z.opts) {
+    const others = dg.l.filter((x, j) => j !== z.i && x[0] === z.role).map(x => fill(x[1], info)).filter(x => norm(x) !== norm(model));
+    z.opts = shuffle([model, ...pick(others, 2)]);
+  }
+  if (!z.tiles) {
+    const words = model.split(' ');
+    const extra = pick(dg.l.filter((x, j) => j !== z.i).flatMap(x => fill(x[1], info).split(' ')).filter(w => !words.some(v => norm(v) === norm(w))), words.length > 6 ? 3 : 2);
+    z.tiles = shuffle([...words, ...extra]);
+  }
+  return model;
+}
+function viewTalk() {
+  const z = S.talk, dg = D[z.lid], l = LBY[z.lid], me_ = who(dg, z.role, true);
+  const hist = dg.l.slice(0, z.i + 1).map((ln, i) => i < z.i || ln[0] !== z.role ? bubble(dg, i, ln[0] === z.role, i === z.i ? 'now' : '') : '').join('');
+  const head = top(`שיחה · ${esc(l.he)}`, `את/ה משחק/ת את ${esc(dg.r[z.role].name)}`, `<button class="chip" data-act="talkexit">יציאה</button>`);
+  if (z.i >= dg.l.length) return head + talkResult();
+  const ln = dg.l[z.i];
+  if (ln[0] !== z.role) return head + `<main><div class="chat">${hist}</div><p class="center mute">${esc(dg.r[ln[0]].name)} מדבר/ת…</p></main>`;
+  const model = talkPrep(z, dg, me_), a = z.answered;
+  const modes = [['pick', 'בחירה'], ['tiles', 'סידור מילים'], ['type', 'הקלדה'], ...(srOk ? [['mic', 'דיבור']] : [])];
+  let input = '';
+  if (a) input = '';
+  else if (z.mode === 'pick') input = `<div class="opts">${z.opts.map((o, i) => `<button class="opt es" style="text-align:left" data-act="tpick" data-i="${i}">${esc(o)}</button>`).join('')}</div>`;
+  else if (z.mode === 'tiles') input = `<div class="built es" aria-live="polite">${z.picked.map((ti, k) => `<button class="tile on" data-act="tunpick" data-k="${k}">${esc(z.tiles[ti])}</button>`).join('') || '<span class="mute">הקישו על המילים לפי הסדר</span>'}</div>
+     <div class="tiles es">${z.tiles.map((w, ti) => z.picked.includes(ti) ? '' : `<button class="tile" data-act="ttile" data-i="${ti}">${esc(w)}</button>`).join('')}</div>
+     <div class="row" style="margin-top:10px"><button class="btn" data-act="tcheck" ${z.picked.length ? '' : 'disabled'}>בדיקה</button><button class="btn g" data-act="tclear">ניקוי</button></div>`;
+  else if (z.mode === 'type') input = `<form id="talkform"><input class="t ltr" id="tans" lang="es" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="התשובה שלך בספרדית"><button class="btn w" style="margin-top:10px">בדיקה</button></form>`;
+  else input = `<div class="center"><button class="btn y" data-act="tmic" id="micb" style="min-width:60%">התחילו לדבר</button><p class="small mute" id="heard">${esc(z.heard || '')}</p></div>`;
+  const fb = a ? `<div class="fb ${a.ok ? 'ok' : 'bad'}">${a.ok ? '¡Muy bien! ' : 'כמעט. כך אומרים: '}<div class="row" style="margin-top:6px">${spk(model)}<span class="es">${esc(model)}</span></div>${a.val && !a.ok ? `<div class="small mute">כתבת/אמרת: <span class="es">${esc(a.val)}</span></div>` : ''}</div>
+     <div class="row" style="margin-top:12px">${a.ok ? '' : '<button class="btn g" data-act="tretry">ניסיון נוסף</button>'}<button class="btn" data-act="tnext" id="tn">המשך</button></div>` : '';
+  return head + `<main><div class="prog">${dg.l.map((x, i) => x[0] === z.role ? `<i class="${i < z.i ? (z.res.find(r => r.i === i)?.ok ? 'ok' : 'bad') : i === z.i ? 'cur' : ''}"></i>` : '').join('')}</div>
+   <div class="chat">${hist}</div>
+   <div class="card turn"><span class="tag">תורך</span><p style="font-size:20px;font-weight:700;margin:8px 0 4px">${esc(fill(ln[2], me_, 1))}</p><p class="small mute" style="margin:0 0 10px">איך אומרים את זה בספרדית?</p>
+   ${a ? '' : `<div class="seg">${modes.map(([k, n]) => `<button class="${z.mode === k ? 'on' : ''}" data-act="tmode" data-m="${k}">${n}</button>`).join('')}</div>`}
+   ${input}${fb}</div></main>`;
+}
+function talkAnswer(ok, val) {
+  const z = S.talk, dg = D[z.lid];
+  if (!z.res.some(r => r.i === z.i)) z.res.push({ i: z.i, ok });
+  z.answered = { ok, val };
+  if (ok) say(fill(dg.l[z.i][1], who(dg, z.role, true)), { v: z.role === 'B' ? 1 : 0 });
+  route(); $('#tn')?.focus();
+}
+function talkResult() {
+  const z = S.talk, ok = z.res.filter(r => r.ok).length, sc = z.res.length ? Math.round(ok / z.res.length * 100) : 0;
+  if (!z.saved) { z.saved = 1; const d = S.prog.dg[z.lid] ||= {}; d[z.role] = Math.max(d[z.role] || 0, sc); logAnswer(true); save(); }
+  const other = z.role === 'A' ? 'B' : 'A', dg = D[z.lid];
+  return `<main><div class="card center"><div style="font-size:56px;font-weight:800;color:${sc >= 70 ? 'var(--ok)' : 'var(--redd)'}">${sc}%</div>
+   <p>${ok} מתוך ${z.res.length} משפטים נכונים בניסיון הראשון${sc >= 70 ? ' · השיחה הושלמה' : ''}</p>
+   <div class="row" style="justify-content:center"><button class="btn" data-act="talkgo" data-id="${z.lid}" data-r="${other}">עכשיו אני ${esc(dg.r[other].name)}</button><button class="btn g" data-act="talkgo" data-id="${z.lid}" data-r="${z.role}">שוב</button></div></div>
+   <div class="card"><h3>השיחה המלאה</h3><div class="chat">${dg.l.map((ln, i) => bubble(dg, i, ln[0] === z.role)).join('')}</div></div></main>`;
+}
+function talkMic() {
+  const z = S.talk, dg = D[z.lid], info = who(dg, z.role, true), b = $('#micb');
+  let r; try { r = new SRC(); } catch { srOk = false; z.mode = 'tiles'; route(); return; }
+  r.lang = 'es-ES'; r.interimResults = false; r.maxAlternatives = 4;
+  r.onresult = e => { const alts = [...e.results[0]].map(x => x.transcript); const hit = alts.find(t => talkCheck(dg.l[z.i], info, t, .7)); talkAnswer(!!hit, hit || alts[0]); };
+  r.onerror = e => { if (/not-allowed|service-not-allowed|audio-capture/.test(e.error)) { srOk = false; z.mode = 'tiles'; route(); } else { const h = $('#heard'); if (h) h.textContent = 'לא שמעתי. נסו שוב.'; if (b) b.textContent = 'התחילו לדבר'; } };
+  r.onend = () => { if (b && !S.talk?.answered) b.textContent = 'התחילו לדבר'; };
+  try { hush(); r.start(); if (b) b.textContent = 'מקשיב…'; } catch { srOk = false; z.mode = 'tiles'; route(); }
 }
 
 // ---------- מילון ----------
@@ -461,6 +616,11 @@ function viewProfile() {
     <label class="f" for="pn">שם</label><input class="t" id="pn" value="${esc(m.name)}" required maxlength="30">
     <label class="f" for="pr">שלב</label><select class="t" id="pr">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${m.role === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
     <label class="f" for="pb">יום הולדת</label><input class="t" type="date" id="pb" value="${esc(m.birthday || '')}">
+    <p class="small mute" style="margin:14px 0 0">פרטים לשיחות – כך תענו כשאתם משחקים תפקיד:</p>
+    <label class="f" for="pne">השם באותיות לטיניות</label><input class="t ltr" id="pne" value="${esc(m.nameEs || NAME_ES[m.id] || '')}" maxlength="30" placeholder="Nadav">
+    <label class="f" for="pg">פנייה</label><select class="t" id="pg"><option value="">לא צוין (שתי הצורות)</option><option value="m" ${m.gender === 'm' ? 'selected' : ''}>זכר (cansado)</option><option value="f" ${m.gender === 'f' ? 'selected' : ''}>נקבה (cansada)</option></select>
+    <label class="f" for="pa">גיל</label><input class="t" type="number" id="pa" min="3" max="120" inputmode="numeric" value="${esc(m.age || '')}">
+    <label class="f" for="pf">מאיפה אני (בספרדית)</label><input class="t ltr" id="pf" value="${esc(m.from || 'Israel')}" maxlength="40">
     <label class="f" for="g1">יעד לסיום רמה 1</label><input class="t" type="date" id="g1" value="${esc(g.g1)}">
     <label class="f" for="g2">יעד לסיום רמה 2</label><input class="t" type="date" id="g2" value="${esc(g.g2)}">
     <button class="btn w" style="margin-top:14px">שמירה</button></form></div>
@@ -497,6 +657,21 @@ document.addEventListener('click', e => {
   if (a === 'qexit') { const z = S.quiz; S.quiz = null; go(z?.kind === 'lesson' || z?.kind === 'gram' ? 'lesson-' + z.id : 'home'); return; }
   if (a === 'bkcopy') { const all = {}; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('esfam.') && k !== 'esfam.me') all[k] = localStorage.getItem(k); } } catch {} const code = btoa(unescape(encodeURIComponent(JSON.stringify(all)))); navigator.clipboard?.writeText(code).then(() => { $('#bkmsg').textContent = 'הקוד הועתק. שלחו אותו לעצמכם (וואטסאפ / מייל) והדביקו בטלפון השני.'; }, () => { $('#bkin').value = code; $('#bkmsg').textContent = 'העתיקו את הקוד מהתיבה למטה.'; }); return; }
   if (a === 'bkload') { try { const all = JSON.parse(decodeURIComponent(escape(atob($('#bkin').value.trim())))); for (const [k, v] of Object.entries(all)) if (k.startsWith('esfam.')) localStorage.setItem(k, v); S.members = LS.get('members', S.members); S.events = LS.get('events', []); S.prog = LS.get('prog.' + S.meId, null) || emptyProg(); $('#bkmsg').textContent = 'השחזור הושלם ✓'; go('home'); } catch { $('#bkmsg').textContent = 'הקוד לא תקין. נסו להעתיק אותו שוב.'; } return; }
+  if (a === 'sayline') { say(b.dataset.es, { v: +b.dataset.v }); return; }
+  if (a === 'playall') { playAll(b.dataset.id); return; }
+  if (a === 'hetog') { S.showHe = !S.showHe; route(); return; }
+  if (a === 'golt') { S.lessonTab = 'talk'; S.quiz = null; go('lesson-' + b.dataset.id); return; }
+  if (a === 'talkgo') { hush(); talkStart(b.dataset.id, b.dataset.r); return; }
+  if (a === 'talkexit') { const id = S.talk?.lid; S.talk = null; hush(); S.lessonTab = 'talk'; go('lesson-' + id); return; }
+  if (a === 'tmode') { S.talkMode = S.talk.mode = b.dataset.m; route(); return; }
+  if (a === 'tpick') { const z = S.talk, dg = D[z.lid], v = z.opts[+b.dataset.i]; talkAnswer(talkCheck(dg.l[z.i], who(dg, z.role, true), v, 1), v); return; }
+  if (a === 'ttile') { S.talk.picked.push(+b.dataset.i); route(); return; }
+  if (a === 'tunpick') { S.talk.picked.splice(+b.dataset.k, 1); route(); return; }
+  if (a === 'tclear') { S.talk.picked = []; route(); return; }
+  if (a === 'tcheck') { const z = S.talk, dg = D[z.lid], v = z.picked.map(i => z.tiles[i]).join(' '); talkAnswer(talkCheck(dg.l[z.i], who(dg, z.role, true), v, 1), v); return; }
+  if (a === 'tmic') { talkMic(); return; }
+  if (a === 'tretry') { S.talk.answered = null; S.talk.picked = []; S.talk.opts = null; route(); return; }
+  if (a === 'tnext') { S.talk.i++; talkRun(); return; }
   if (a === 'more') { S.dictN += 100; $('#dres').innerHTML = dictRows(); return; }
   if (a === 'delev') { const id = b.dataset.id; S.events = S.events.filter(x => x.id !== id); LS.set('events', S.events); S.db?.doc('events/' + id).delete().catch(() => {}); route(); return; }
 });
@@ -504,14 +679,15 @@ document.addEventListener('change', e => { if (e.target.id === 'df') { S.dictF =
 document.addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target;
+  if (f.id === 'talkform') { const z = S.talk, dg = D[z.lid], v = $('#tans').value; if (!v.trim()) return; talkAnswer(talkCheck(dg.l[z.i], who(dg, z.role, true), v, .8), v); return; }
   if (f.id === 'tform') { const z = S.quiz, q = z.qs[z.i], val = $('#ans').value; if (!val.trim()) return; const ok = accepts(q.ans).includes(norm(val)) || accepts(q.ans).includes(stripArt(norm(val))); answer(ok, { val }); return; }
   if (f.id === 'addm') { const name = $('#nm').value.trim(); if (!name) return; const m = { id: 'm' + Date.now().toString(36), name, role: $('#nr').value, birthday: $('#nb').value || '', order: S.members.length + 1, start: today() }; await saveMember(m); S.meId = m.id; LS.set('me', m.id); S.prog = emptyProg(); go('home'); return; }
-  if (f.id === 'prof') { const m = { ...me(), name: $('#pn').value.trim() || me().name, role: $('#pr').value, birthday: $('#pb').value, goal1: $('#g1').value, goal2: $('#g2').value }; await saveMember(m); go('home'); return; }
+  if (f.id === 'prof') { const m = { ...me(), name: $('#pn').value.trim() || me().name, role: $('#pr').value, birthday: $('#pb').value, nameEs: $('#pne').value.trim(), gender: $('#pg').value, age: $('#pa').value ? +$('#pa').value : '', from: $('#pf').value.trim() || 'Israel', goal1: $('#g1').value, goal2: $('#g2').value }; await saveMember(m); go('home'); return; }
   if (f.id === 'addev') { const ev = { title: $('#et').value.trim(), date: $('#ed').value, es: $('#ees').value.trim(), note: $('#en').value.trim(), yearly: $('#ey').checked, by: me().name, ts: Date.now() }; if (!ev.title || !ev.date) return; const id = 'e' + Date.now().toString(36); S.events.push({ id, ...ev }); LS.set('events', S.events); if (S.db) { try { await S.db.doc('events/' + id).set(ev); } catch {} } f.reset(); route(); return; }
 });
 
 // ---------- שמירת מצב בין גרסאות ----------
-function hot() { window.claude?.hot?.snapshot?.(() => ({ quiz: S.quiz, tab: S.lessonTab })); }
-function start(d) { if (d?.quiz) S.quiz = d.quiz; if (d?.tab) S.lessonTab = d.tab; initDb(); route(); }
+function hot() { window.claude?.hot?.snapshot?.(() => ({ quiz: S.quiz, tab: S.lessonTab, talk: S.talk })); }
+function start(d) { if (d?.talk) S.talk = d.talk; if (d?.quiz) S.quiz = d.quiz; if (d?.tab) S.lessonTab = d.tab; initDb(); route(); }
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
 }
