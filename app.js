@@ -121,8 +121,16 @@ function unlockSpeech() {
   try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'es-ES'; speechSynthesis.speak(u); } catch {}
 }
 ['touchend', 'pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, unlockSpeech, { capture: true, passive: true }));
+// צורות זכר/נקבה: מקריאים רק את הצורה הראשונה (Profesor/a → Profesor). מילים נרדפות (La comida / el almuerzo) נקראות במלואן
+function firstForm(text) {
+  const t = String(text).replace(/([a-záéíóúñü])(?:\/(?:as|os|a|o))+(?![a-záéíóúñü])/gi, '$1').replace(/\b(un|el|los|unos)\s*\/\s*(una|la|las|unas)(?=\s)(?=[^\/]*$)/i, '$1');
+  const p = t.split(/\s*\/\s*/); if (p.length !== 2) return t;
+  const [a, b] = p.map(x => stripArt(norm(x)));
+  let n = 0; while (n < a.length && a[n] === b[n]) n++;
+  return n >= 2 && /(a|as|triz)$/.test(b) ? p[0] : t;
+}
 function say(text, o = {}) {
-  const t = String(text).replace(/\([^)]*\)/g, '').replace(/\.\.\.|…/g, '').replace(/\s*\/\s*/g, ', ');
+  const t = firstForm(text).replace(/\([^)]*\)/g, '').replace(/\.\.\.|…/g, '').replace(/\s*\/\s*/g, ', ');
   unlockSpeech();
   return new Promise(res => {
     let fin = 0; const done = () => { if (!fin) { fin = 1; res(); } };
@@ -282,6 +290,7 @@ function viewHome() {
    <p style="margin:0 0 8px">${diff >= 0 ? `את/ה ${diff > 0 ? `מקדים/ה ב-${diff} שיעורים` : 'בדיוק בקצב'} 👍` : `חסרים ${-diff} שיעורים כדי להדביק את התוכנית`}</p>
    <div class="bar"><i style="width:${Math.min(100, done / 28 * 100)}%"></i></div>
    <p class="small mute" style="margin:6px 0 0">יעד רמה 1: ${fmtDate(goals(m).g1)} ${goals(m).g1.slice(0, 4)} · יעד רמה 2: ${fmtDate(goals(m).g2)} ${goals(m).g2.slice(0, 4)}</p></div>
+  ${famCard()}
   <div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">אירועים קרובים</h3><a href="#events" class="small">לכל האירועים</a></div>
    ${ev.map(evRow).join('')}</div>
   </main>`;
@@ -630,7 +639,6 @@ function viewGraph() {
   const m = me(), g = goals(m), done = doneLessons(S.prog).length, plan = planAt(m, td());
   const remainL1 = Math.max(0, 14 - doneLessons(S.prog).filter(k => k[0] === 'b').length), wks1 = Math.max(1, (dnum(g.g1) - td()) / 7);
   const remainAll = 28 - done, wks2 = Math.max(1, (dnum(g.g2) - td()) / 7);
-  loadAll().then(() => { const el = $('#fam'); if (el) el.innerHTML = famRows(); });
   return top('ההתקדמות שלי', esc(m.name) + ' · שיעורים שהושלמו מול התוכנית') + `<main>
    <div class="card"><svg class="chart" id="chart" role="img" aria-label="גרף התקדמות מול התוכנית"></svg>
     <div class="row small" style="margin-top:6px"><span><b style="color:var(--red)">━</b> בפועל</span><span><b style="color:var(--mute)">┅</b> התוכנית</span></div></div>
@@ -639,11 +647,17 @@ function viewGraph() {
     <p style="margin:0">${remainL1 ? `לרמה 1 עד ${fmtDate(g.g1)}: <b>${(remainL1 / wks1).toFixed(1)}</b> שיעורים בשבוע` : 'רמה 1 הושלמה ✓'}</p>
     <p style="margin:6px 0 0">${remainAll ? `לרמה 2 עד ${fmtDate(g.g2)} ${g.g2.slice(0, 4)}: <b>${(remainAll / wks2).toFixed(1)}</b> שיעורים בשבוע` : 'כל הקורס הושלם ✓'}</p>
     <p class="small mute" style="margin:8px 0 0">את התאריכים אפשר לשנות בפרופיל.</p></div>
-   <div class="card fam"><h3>המשפחה</h3><p class="small mute" style="margin-top:0">אחוז מהקורס (28 שיעורים) · מילים שנלמדו היטב</p><div id="fam">${famRows()}</div></div>
+   ${famCard()}
   </main>`;
 }
+function famCard() {
+  loadAll().then(() => { const el = $('#fam'); if (el) el.innerHTML = famRows(); });
+  return `<div class="card fam"><h3>ההתקדמות של המשפחה</h3><p class="small mute" style="margin-top:0">אחוז מהקורס (28 שיעורים) · מילים שנלמדו היטב</p><div id="fam">${famRows()}</div>${S.dbState === 'local' ? '<p class="small mute" style="margin-bottom:0">מוצגת רק התקדמות שנשמרה בטלפון הזה.</p>' : ''}</div>`;
+}
 function famRows() {
-  return S.members.map((m, i) => { const p = m.id === S.meId ? S.prog : S.all[m.id]; const d = doneLessons(p).length; const pl = Math.floor(planAt(m, td()));
+  return S.members.map((m, i) => { const p = m.id === S.meId ? S.prog : S.all[m.id]; 
+    if (!p && S.dbState === 'local') return `<div class="r"><b>${esc(m.name)}</b><div><div class="bar"></div><div class="small mute">אין נתונים בטלפון הזה</div></div><span class="tag">–</span></div>`;
+    const d = doneLessons(p).length; const pl = Math.floor(planAt(m, td()));
     return `<div class="r"><b>${esc(m.name)}</b><div><div class="bar"><i style="width:${d / 28 * 100}%;background:${COLORS[i % COLORS.length]}"></i></div><div class="small mute">${d} שיעורים · ${mastered(p)} מילים · תוכנית: ${pl}</div></div><span class="tag ${d >= pl ? '' : 'r'}">${Math.round(d / 28 * 100)}%</span></div>`; }).join('') || '<p class="mute">אין עדיין נתונים</p>';
 }
 let chartRO = null;
