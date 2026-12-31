@@ -37,32 +37,55 @@ const emptyProg = () => ({ w: {}, ls: {}, ex: {}, log: {}, dg: {}, u: 0 });
 
 let saveT = null, saving = false, dirty = false;
 function save() { dirty = true; S.prog.u = Date.now(); LS.set('prog.' + S.meId, S.prog); clearTimeout(saveT); saveT = setTimeout(flush, 1200); }
+// מיזוג התקדמות משני מכשירים: לכל מילה נשמר המצב עם יותר תשובות, ולכל שיעור הציון הגבוה
+function mergeProg(a, b) {
+  if (!a || !b) return a || b;
+  const [n, o] = (a.u || 0) >= (b.u || 0) ? [a, b] : [b, a], out = { ...o, ...n, u: n.u || 0 };
+  const each = (k, f) => { out[k] = { ...(o[k] || {}), ...(n[k] || {}) }; for (const id in o[k] || {}) if (n[k]?.[id]) out[k][id] = f(n[k][id], o[k][id]); };
+  const best = (x, y) => ({ ...x, s: Math.max(x.s, y.s), d: x.d < y.d ? x.d : y.d });
+  each('w', (x, y) => { const w = (y[2] + y[3] > x[2] + x[3] ? y : x).slice(); w[4] = x[4] || 0; return w; });
+  each('ls', best); each('ex', best);
+  each('log', (x, y) => y.a > x.a ? y : x);
+  each('dg', (x, y) => { const d = { ...y, ...x }; for (const k in y) d[k] = Math.max(y[k], x[k] ?? 0); return d; });
+  return out;
+}
+const canon = v => v && typeof v === 'object' ? (Array.isArray(v) ? '[' + v.map(canon) + ']' : '{' + Object.keys(v).sort().map(k => k + ':' + canon(v[k])) + '}') : JSON.stringify(v ?? null);
 async function flush() {
-  if (saving) { saveT = setTimeout(flush, 600); return; }
-  if (!S.db || !dirty || !S.meId) return;
+  if (saving) { clearTimeout(saveT); saveT = setTimeout(flush, 600); return; }
+  if (!S.db || !dirty || !S.meId || !S.prog) return;
   saving = true; dirty = false;
-  try { await S.db.doc('progress/' + S.meId).set(S.prog); } catch (e) { dirty = true; }
+  const id = S.meId; let p = S.prog;
+  try {
+    const snap = await S.db.doc('progress/' + id).get();
+    if (snap.exists) { if (S.meId === id && S.prog) p = S.prog; p = mergeProg(p, JSON.parse(JSON.stringify(snap.data()))); if (S.meId === id) S.prog = p; LS.set('prog.' + id, p); }
+    await S.db.doc('progress/' + id).set(p); S.all[id] = p;
+  } catch (e) { dirty = true; }
   saving = false;
-  if (dirty) saveT = setTimeout(flush, 3000);
+  if (dirty) { clearTimeout(saveT); saveT = setTimeout(flush, 10000); }
 }
 async function loadProg(id) {
   S.prog = LS.get('prog.' + id, null) || emptyProg();
   if (S.db) {
     try {
       const snap = await S.db.doc('progress/' + id).get();
-      if (snap.exists) { const d = snap.data(); if ((d.u || 0) >= (S.prog.u || 0)) S.prog = JSON.parse(JSON.stringify(d)); else { dirty = true; flush(); } }
+      if (S.meId !== id) return;
+      const d = snap.exists ? JSON.parse(JSON.stringify(snap.data())) : null;
+      S.prog = mergeProg(S.prog, d);
       for (const k of ['w', 'ls', 'ex', 'log', 'dg']) S.prog[k] ||= {};
       LS.set('prog.' + id, S.prog);
+      if (S.prog.u && canon(S.prog) !== canon(d)) { dirty = true; flush(); }
     } catch {}
   }
 }
 async function saveMember(m) {
+  m.u = Date.now();
   const i = S.members.findIndex(x => x.id === m.id);
   if (i >= 0) S.members[i] = m; else S.members.push(m);
   LS.set('members', S.members);
   if (S.db) { try { const { id, ...rest } = m; await S.db.doc('members/' + id).set(rest); } catch {} }
 }
 async function loadAll() {
+  if (CL.code) { if (Date.now() - CL.last > 20000) await cloudSync(); if (S.prog && S.meId) S.all[S.meId] = S.prog; return; }
   if (!S.db) { for (const m of S.members) S.all[m.id] = LS.get('prog.' + m.id, null); return; }
   try { const snap = await S.db.collection('progress').get(); for (const d of snap.docs) S.all[d.id ?? d.ref?.id] = d.data(); } catch {}
   if (S.prog) S.all[S.meId] = S.prog;
@@ -73,10 +96,78 @@ function goLocal() {
   S.dbState = 'local';
   if (!S.members.length) { S.members = FAMILY.map(([id, name, role], i) => ({ id, name, role, birthday: '', order: i + 1, start: START, ...FAM_EXTRA[id], ...(id === 'rotem' ? { goal1: '2027-09-30', goal2: '2028-03-31' } : {}) })); LS.set('members', S.members); }
 }
+// ---------- שמירה משותפת ב-Vercel (api/sync.js), עם קוד משפחתי ----------
+const CL = { code: LS.get('code', ''), ready: false, last: 0, busy: null };
+async function cloudCall(body, code = CL.code) {
+  const r = await fetch('api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, code }) });
+  if (!r.ok) throw Object.assign(new Error('sync ' + r.status), { status: r.status });
+  return r.json();
+}
+const cloudDb = {
+  doc(path) {
+    const [coll, id] = path.split('/');
+    return {
+      async get() { const { data } = await cloudCall({ op: 'get', coll, id }); return { exists: !!data, data: () => data }; },
+      set: data => cloudCall({ op: 'set', coll, id, data }),
+      delete: () => cloudCall({ op: 'del', coll, id })
+    };
+  }
+};
+// בחיבור הראשון של טלפון: פרטים שמולאו בו נכנסים רק במקום שבו בענן יש ערך ריק או ברירת מחדל
+function fillMember(c, l) {
+  const f = FAMILY.find(x => x[0] === l.id), def = f ? { name: f[1], role: f[2], start: START, ...FAM_EXTRA[l.id], ...(l.id === 'rotem' ? { goal1: '2027-09-30', goal2: '2028-03-31' } : {}) } : {};
+  const out = { ...c };
+  for (const k in l) { const blank = v => v == null || v === '' || v === def[k]; if (k !== 'u' && !blank(l[k]) && blank(c[k])) out[k] = l[k]; }
+  return out;
+}
+function cloudSync() { return CL.busy ||= doSync().finally(() => { CL.busy = null; }); }
+async function doSync() {
+  let r;
+  try { r = await cloudCall({ op: 'all' }); } catch (e) { if (e.status === 401) cloudOff('הקוד המשפחתי השתנה. הזינו את הקוד החדש.'); return false; }
+  CL.last = Date.now();
+  const first = !LS.get('linked', false), up = []; let failed = false;
+  const put = (path, data) => up.push(cloudDb.doc(path).set(data).catch(() => { failed = true; }));
+  const ms = {}; for (const id in r.members) ms[id] = { ...r.members[id], id };
+  for (const l of S.members) {
+    const c = ms[l.id], m = !c ? l : (l.u || 0) > (c.u || 0) ? (first ? fillMember(l, c) : l) : first ? fillMember(c, l) : c;
+    if (canon(m) !== canon(c)) { const { id, ...rest } = m; put('members/' + id, rest); }
+    ms[l.id] = m;
+  }
+  S.members = Object.values(ms).sort((a, b) => (a.order ?? 99) - (b.order ?? 99) || String(a.name).localeCompare(b.name)); LS.set('members', S.members);
+  const evs = {}; for (const id in r.events) evs[id] = { ...r.events[id], id };
+  for (const e of S.events) if (!evs[e.id] && (first || e.pend)) { const { id, pend, ...rest } = e; evs[id] = { ...rest, id }; up.push(cloudDb.doc('events/' + id).set(rest).catch(() => { failed = true; evs[id].pend = 1; })); }
+  for (const m of S.members) {
+    const mine = m.id === S.meId && S.prog, l = mine ? S.prog : LS.get('prog.' + m.id, null), c = r.progress[m.id] || null;
+    const p = mergeProg(l?.u ? l : null, c); if (!p) continue;
+    for (const k of ['w', 'ls', 'ex', 'log', 'dg']) p[k] ||= {};
+    if (mine) S.prog = p; S.all[m.id] = p; if (l) LS.set('prog.' + m.id, p);
+    if (canon(p) !== canon(c)) put('progress/' + m.id, p);
+  }
+  S.events = Object.values(evs);
+  await Promise.all(up);
+  LS.set('events', S.events);
+  if (!failed) LS.set('linked', true);
+  return true;
+}
+function cloudOn() { S.db = cloudDb; S.dbState = 'on'; }
+function cloudOff(msg) { CL.code = ''; CL.ready = true; CL.msg = msg || ''; LS.set('code', ''); LS.set('linked', false); S.db = null; S.dbState = 'local'; route(); }
+const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '');
+const cloudRefresh = () => { if (CL.code && Date.now() - CL.last > 20000) cloudSync().then(ok => { if (ok && !typing()) softRender(); }); };
+function initCloud() {
+  if (!/^http/.test(location.protocol)) return;
+  addEventListener('online', cloudRefresh);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') cloudRefresh(); else if (dirty) { clearTimeout(saveT); flush(); } });
+  if (CL.code) { cloudOn(); cloudRefresh(); return; }
+  fetch('api/sync').then(r => r.ok ? r.json() : null).then(j => { if (j?.ready) { CL.ready = true; if (!typing()) softRender(); } }).catch(() => {});
+}
+const linkCard = () => S.dbState === 'local' && CL.ready ? `<div class="card"><h3>חיבור למשפחה</h3><p class="small mute" style="margin-top:0">הזינו את הקוד המשפחתי פעם אחת בטלפון הזה, וההתקדמות של כולם תופיע כאן. מה שכבר למדתם נשמר.</p>
+  <form id="linkf"><label class="f" for="fcode">קוד משפחתי</label><input class="t ltr" id="fcode" required autocomplete="off" autocapitalize="off" spellcheck="false">
+  <p class="small" id="linkmsg" role="status" style="color:var(--redd)">${esc(CL.msg || '')}</p><button class="btn w">חיבור</button></form></div>` : '';
+
 function initDb() {
   const timer = setTimeout(() => { if (S.dbState === 'wait') { goLocal(); route(); } }, 10000);
   const c = window.claude;
-  if (!c?.use) { clearTimeout(timer); goLocal(); return; }
+  if (!c?.use) { clearTimeout(timer); goLocal(); initCloud(); return; }
   c.use('db').then(db => {
     clearTimeout(timer);
     if (!db) { goLocal(); route(); return; }
@@ -253,7 +344,7 @@ function route() {
 }
 const top = (title, sub, extra = '') => `<div class="top">${SKY}<div class="in"><div class="row"><div><h1>${title}</h1>${sub ? `<small>${sub}</small>` : ''}</div>${extra}</div></div></div>`;
 const SKY = `<svg class="sky" viewBox="0 0 600 120" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><g fill="#fff"><path d="M0 120V92h40V70h18v22h30V60l14-16 14 16v32h22V78h40v42z"/><path d="M200 120V66h150v54h-24V88a26 26 0 0 0-52 0v32h-22V88a26 26 0 0 0-52 0v32zM196 60h158v-10H196zM255 50l20-18 20 18z"/><path d="M372 120V40l10-14 10 14v80zM400 120V74h46V52h10v22h30v46z"/><path d="M500 120V58h12V30h6v-8h4v8h6v28h12v62z"/><path d="M548 120V86h52v34z"/></g></svg>`;
-const syncBanner = () => S.dbState === 'local' ? `<div class="banner">ההתקדמות נשמרת בטלפון הזה. כדי להעביר אותה לטלפון אחר, השתמשו בקוד הגיבוי שבפרופיל.</div>` : '';
+const syncBanner = () => S.dbState === 'local' && !CL.ready ? `<div class="banner">ההתקדמות נשמרת בטלפון הזה. כדי להעביר אותה לטלפון אחר, השתמשו בקוד הגיבוי שבפרופיל.</div>` : '';
 
 // ---------- מסך בחירת משתמש ----------
 function viewWho() {
@@ -261,6 +352,7 @@ function viewWho() {
   return top('¡Hola! מי לומד/ת עכשיו?', 'בחרו את השם שלכם כדי שהמערכת תעקוב אחרי ההתקדמות') + `<main>
   ${S.dbState === 'wait' && !ms.length ? '<p class="mute center" style="margin-top:24px">טוען את בני המשפחה…</p>' : ''}
   <div class="who">${ms.map((m, i) => `<button data-act="pickme" data-id="${esc(m.id)}"><span class="av" style="background:${COLORS[i % COLORS.length]}">${esc(String(m.name).slice(0, 1))}</span>${esc(m.name)}<span class="small mute">${esc(ROLES[m.role] || '')}</span></button>`).join('')}</div>
+  ${linkCard()}
   <div class="card"><h3>הרשמה של בן/בת משפחה</h3>
    <form id="addm"><label class="f" for="nm">שם</label><input class="t" id="nm" required maxlength="30" autocomplete="off">
    <label class="f" for="nr">שלב</label><select class="t" id="nr"><option value="adult">מבוגר/ת</option><option value="teen">נוער</option><option value="kid">ילד/ה (שאלות קצרות ובחירה בלבד)</option></select>
@@ -291,6 +383,7 @@ function viewHome() {
    <div class="bar"><i style="width:${Math.min(100, done / 28 * 100)}%"></i></div>
    <p class="small mute" style="margin:6px 0 0">יעד רמה 1: ${fmtDate(goals(m).g1)} ${goals(m).g1.slice(0, 4)} · יעד רמה 2: ${fmtDate(goals(m).g2)} ${goals(m).g2.slice(0, 4)}</p></div>
   ${famCard()}
+  ${linkCard()}
   <div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">אירועים קרובים</h3><a href="#events" class="small">לכל האירועים</a></div>
    ${ev.map(evRow).join('')}</div>
   </main>`;
@@ -739,6 +832,7 @@ function viewProfile() {
     <div class="row" style="margin-top:12px"><button class="btn y" data-act="vtest" data-v="0">השמעה – קול ראשי</button><button class="btn g" data-act="vtest" data-v="1">השמעה – קול שני</button></div>
     <button class="btn w g" data-act="sndcheck" style="margin-top:10px">בדיקת שמע (אם לא שומעים כלום)</button><div id="sndres" class="small" style="margin-top:8px"></div>
     <p class="small mute" style="margin-bottom:0">באייפון אפשר להוריד קולות ספרדיים איכותיים יותר בחינם: הגדרות ← נגישות ← תוכן מוקרא ← קולות ← ספרדית (למשל Mónica או Jorge בגרסה המשופרת). אחרי ההורדה סגרו ופתחו את האפליקציה, והקול יופיע כאן.</p></div>
+   ${linkCard()}${CL.code ? '<div class="card"><h3>חיבור למשפחה</h3><p class="small mute" style="margin:0">הטלפון הזה מחובר. ההתקדמות נשמרת אוטומטית לכל המשפחה.</p></div>' : ''}
    <div class="card"><button class="btn g w" data-act="switch">החלפת משתמש</button></div>
    <div class="card"><a href="#events" class="btn y w">חגים ואירועים</a></div>
    ${S.dbState === 'local' ? `<div class="card"><h3>גיבוי והעברה לטלפון אחר</h3>${syncBanner()}
@@ -754,7 +848,7 @@ document.addEventListener('click', e => {
   if (a === 'say') { say(b.dataset.es); return; }
   if (a === 'go') { go(b.dataset.h); return; }
   if (a === 'pickme') { S.meId = b.dataset.id; LS.set('me', S.meId); S.prog = null; loadProg(S.meId).then(() => go('home')); route(); return; }
-  if (a === 'switch') { S.meId = null; LS.set('me', null); S.prog = null; go('who'); return; }
+  if (a === 'switch') { clearTimeout(saveT); flush(); S.meId = null; LS.set('me', null); S.prog = null; go('who'); return; }
   if (a === 'star') { toggleStar(b.dataset.id); const on = !!S.prog.w[b.dataset.id][4]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); return; }
   if (a === 'ltab') { S.lessonTab = b.dataset.t; route(); return; }
   if (a === 'flip') { S.flash.open = !S.flash.open; route(); if (S.flash.open) say(VBY[S.flash.order[S.flash.i]].es); return; }
@@ -770,7 +864,7 @@ document.addEventListener('click', e => {
   if (a === 'qnext') { S.quiz.i++; S.quiz.answered = null; route(); const q = S.quiz.qs[S.quiz.i]; if (q?.listen) say(q.es); return; }
   if (a === 'qagain') { const z = S.quiz; const lids = z.qs.map(q => q.w ? VBY[q.w].lid : q.g.split(':')[0]); if (z.kind === 'review') buildQuiz({ title: z.title, lids: [], words: z.qs.map(q => q.w), n: z.qs.length, gram: 0, kind: 'review' }); else if (z.kind === 'gram') buildQuiz({ title: z.title, lids: [z.id], onlyGram: 1, kind: 'gram', id: z.id }); else buildQuiz({ title: z.title, lids: [...new Set(lids)], n: z.qs.length, kind: z.kind, id: z.id }); return; }
   if (a === 'qexit') { const z = S.quiz; S.quiz = null; go(z?.kind === 'lesson' || z?.kind === 'gram' ? 'lesson-' + z.id : 'home'); return; }
-  if (a === 'bkcopy') { const all = {}; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('esfam.') && k !== 'esfam.me') all[k] = localStorage.getItem(k); } } catch {} const code = btoa(unescape(encodeURIComponent(JSON.stringify(all)))); navigator.clipboard?.writeText(code).then(() => { $('#bkmsg').textContent = 'הקוד הועתק. שלחו אותו לעצמכם (וואטסאפ / מייל) והדביקו בטלפון השני.'; }, () => { $('#bkin').value = code; $('#bkmsg').textContent = 'העתיקו את הקוד מהתיבה למטה.'; }); return; }
+  if (a === 'bkcopy') { const all = {}; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('esfam.') && !['esfam.me', 'esfam.code', 'esfam.linked'].includes(k)) all[k] = localStorage.getItem(k); } } catch {} const code = btoa(unescape(encodeURIComponent(JSON.stringify(all)))); navigator.clipboard?.writeText(code).then(() => { $('#bkmsg').textContent = 'הקוד הועתק. שלחו אותו לעצמכם (וואטסאפ / מייל) והדביקו בטלפון השני.'; }, () => { $('#bkin').value = code; $('#bkmsg').textContent = 'העתיקו את הקוד מהתיבה למטה.'; }); return; }
   if (a === 'bkload') { try { const all = JSON.parse(decodeURIComponent(escape(atob($('#bkin').value.trim())))); for (const [k, v] of Object.entries(all)) if (k.startsWith('esfam.')) localStorage.setItem(k, v); S.members = LS.get('members', S.members); S.events = LS.get('events', []); S.prog = LS.get('prog.' + S.meId, null) || emptyProg(); $('#bkmsg').textContent = 'השחזור הושלם ✓'; go('home'); } catch { $('#bkmsg').textContent = 'הקוד לא תקין. נסו להעתיק אותו שוב.'; } return; }
   if (a === 'sndcheck') { soundCheck(); return; }
   if (a === 'vtest') { say(b.dataset.v === '1' ? '¡Hola! Me llamo Pablo. Soy de Sevilla.' : '¡Hola! ¿Cómo te llamas? Yo me llamo Lucía.', { v: +b.dataset.v }); return; }
@@ -815,9 +909,15 @@ document.addEventListener('submit', async e => {
   const f = e.target;
   if (f.id === 'talkform') { const z = S.talk, dg = D[z.lid], v = $('#tans').value; if (!v.trim()) return; talkAnswer(talkCheck(dg.l[z.i], who(dg, z.role, true), v, .8), v); return; }
   if (f.id === 'tform') { const z = S.quiz, q = z.qs[z.i], val = $('#ans').value; if (!val.trim()) return; const ok = accepts(q.ans).includes(norm(val)) || accepts(q.ans).includes(stripArt(norm(val))); answer(ok, { val }); return; }
+  if (f.id === 'linkf') {
+    const code = $('#fcode').value.trim(), msg = $('#linkmsg'), btn = f.querySelector('button'); btn.disabled = true; msg.textContent = 'מתחבר…';
+    try { await cloudCall({ op: 'all' }, code); }
+    catch (err) { btn.disabled = false; msg.textContent = err.status === 401 ? 'הקוד לא נכון. בדקו ונסו שוב.' : err.status === 429 ? 'יותר מדי ניסיונות. נסו שוב בעוד רבע שעה.' : 'אין חיבור כרגע. נסו שוב.'; return; }
+    CL.code = code; CL.msg = ''; LS.set('code', code); cloudOn(); await cloudSync(); document.activeElement?.blur?.(); route(); return;
+  }
   if (f.id === 'addm') { const name = $('#nm').value.trim(); if (!name) return; const m = { id: 'm' + Date.now().toString(36), name, role: $('#nr').value, birthday: $('#nb').value || '', order: S.members.length + 1, start: today() }; await saveMember(m); S.meId = m.id; LS.set('me', m.id); S.prog = emptyProg(); go('home'); return; }
   if (f.id === 'prof') { const m = { ...me(), name: $('#pn').value.trim() || me().name, role: $('#pr').value, listen: $('#pl').checked, birthday: $('#pb').value, nameEs: $('#pne').value.trim(), gender: $('#pg').value, age: $('#pa').value ? +$('#pa').value : '', from: $('#pf').value.trim() || 'Israel', goal1: $('#g1').value, goal2: $('#g2').value }; await saveMember(m); go('home'); return; }
-  if (f.id === 'addev') { const ev = { title: $('#et').value.trim(), date: $('#ed').value, es: $('#ees').value.trim(), note: $('#en').value.trim(), yearly: $('#ey').checked, by: me().name, ts: Date.now() }; if (!ev.title || !ev.date) return; const id = 'e' + Date.now().toString(36); S.events.push({ id, ...ev }); LS.set('events', S.events); if (S.db) { try { await S.db.doc('events/' + id).set(ev); } catch {} } f.reset(); route(); return; }
+  if (f.id === 'addev') { const ev = { title: $('#et').value.trim(), date: $('#ed').value, es: $('#ees').value.trim(), note: $('#en').value.trim(), yearly: $('#ey').checked, by: me().name, ts: Date.now() }; if (!ev.title || !ev.date) return; const id = 'e' + Date.now().toString(36), rec = { id, ...ev }; S.events.push(rec); LS.set('events', S.events); if (S.db) { try { await S.db.doc('events/' + id).set(ev); } catch { rec.pend = 1; LS.set('events', S.events); } } f.reset(); route(); return; }
 });
 
 // ---------- שמירת מצב בין גרסאות ----------
